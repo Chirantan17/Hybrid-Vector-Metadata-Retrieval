@@ -3,632 +3,1059 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hybrid Vector &amp; Metadata Retrieval — PostgreSQL 16 / pgvector Architecture</title>
+  <title>HybridPGV — Can One PostgreSQL Replace a Vector Database? (1M-Row Case Study)</title>
+  <meta name="description" content="A 10-chapter engineering case study and interactive benchmark of PostgreSQL 16.16 + pgvector (halfvec(384), HNSW, GIN, RRF) across 1,000,000 real Wikipedia chunks and 50 institutional tenants." />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script>
     tailwind.config = {
       theme: {
         extend: {
-          colors: {
-            obsidian: '#050507',
-            charcoal: '#0b0b0f',
-            titanium: '#15151c',
-            'titanium-light': '#21212b',
-            're-red': '#d91b24',
-            're-red-dark': '#8f1017',
-            gold: {
-              400: '#fbbf24',
-              500: '#f59e0b',
-              600: '#d97706',
-            }
-          },
           fontFamily: {
-            sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
-            mono: ['"SF Mono"', 'Monaco', 'Consolas', 'monospace']
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'SF Mono', 'Consolas', 'monospace']
+          },
+          colors: {
+            bg: '#09090b',
+            band: '#0d0d12',
+            surface: '#121218',
+            surfaceHi: '#181820',
+            line: '#23232f',
+            amberA: '#f59e0b',
+            emeraldA: '#10b981',
+            roseA: '#f43f5e',
+            skyA: '#38bdf8'
           }
         }
       }
-    }
+    };
   </script>
   <style>
-    @keyframes thesisPulse {
-      0%, 100% {
-        opacity: 0.88;
-        transform: scale(1);
-        text-shadow: 0 0 20px rgba(255, 255, 255, 0.08);
-      }
-      50% {
-        opacity: 1;
-        transform: scale(1.01);
-        text-shadow: 0 0 35px rgba(217, 27, 36, 0.25);
-      }
+    body {
+      background-color: #09090b;
+      color: #d4d4d8;
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
-    .animate-thesis { animation: thesisPulse 4s ease-in-out infinite; }
-    .terminal-scroll::-webkit-scrollbar { width: 4px; }
-    .terminal-scroll::-webkit-scrollbar-track { background: #050507; }
-    .terminal-scroll::-webkit-scrollbar-thumb { background: #21212b; border-radius: 2px; }
-    .layer-node { transition: all 0.2s ease; }
-    .layer-node.active {
-      border-color: #d91b24;
-      background: rgba(217, 27, 36, 0.06);
-      box-shadow: 0 0 30px -10px rgba(217, 27, 36, 0.35);
+    .tabular { font-variant-numeric: tabular-nums; }
+    .hero-glow {
+      background:
+        radial-gradient(900px 500px at 80% -10%, rgba(245, 158, 11, 0.13), transparent 60%),
+        radial-gradient(700px 420px at 10% 25%, rgba(16, 185, 129, 0.08), transparent 60%),
+        radial-gradient(500px 300px at 50% 90%, rgba(56, 189, 248, 0.05), transparent 60%);
     }
+    .grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    .glass-card {
+      background: rgba(18, 18, 24, 0.85);
+      backdrop-filter: blur(12px);
+      border: 1px solid #23232f;
+    }
+    .drop-cap::first-letter {
+      float: left;
+      font-size: 3.4rem;
+      line-height: 0.82;
+      padding: 0.25rem 0.65rem 0 0;
+      color: #f59e0b;
+      font-weight: 800;
+    }
+    .svg-node { cursor: pointer; transition: transform 0.15s ease; }
+    .svg-node rect { fill: #121218; stroke: #2c2c3a; stroke-width: 1.4; transition: all 0.18s ease; }
+    .svg-node:hover rect, .svg-node.active rect { stroke: #f59e0b; fill: #1a1814; }
+    .svg-node.gate rect { stroke: #10b981; }
+    .svg-node.gate:hover rect, .svg-node.gate.active rect { stroke: #34d399; fill: #0e1f19; }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-track { background: #09090b; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #23232f; border-radius: 3px; }
+    #read-progress { position: fixed; top: 0; left: 0; height: 2px; width: 0%; background: linear-gradient(90deg, #f59e0b, #10b981); z-index: 60; }
+    .toc-link { transition: color 0.15s ease; }
+    .toc-link:hover { color: #fafafa; }
   </style>
 </head>
-<body class="bg-obsidian text-zinc-200 antialiased selection:bg-re-red selection:text-white font-sans relative">
+<body class="selection:bg-amberA selection:text-bg">
+
+  <!-- READING PROGRESS BAR -->
+  <div id="read-progress"></div>
 
   <!-- STICKY NAVIGATION -->
-  <nav class="sticky top-0 z-40 bg-obsidian/95 backdrop-blur-md border-b border-titanium">
-    <div class="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
-      <a href="#" class="flex items-center space-x-3 group">
-        <div class="w-10 h-10 rounded-xl bg-re-red/10 border border-re-red/30 flex items-center justify-center text-re-red group-hover:bg-re-red/20 transition">
-          <i class="fa-solid fa-database text-lg"></i>
+  <header class="sticky top-0 z-50 bg-bg/85 backdrop-blur-xl border-b border-line">
+    <div class="max-w-7xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
+      <a href="#ch01" class="flex items-center gap-3 shrink-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-amberA to-orange-600 flex items-center justify-center text-bg font-mono font-bold text-xs shadow-lg">
+          PGV
         </div>
-        <div>
-          <span class="font-black text-sm tracking-wider uppercase text-white">Hybrid<span class="text-re-red">PGV</span></span>
-          <span class="block text-[9px] text-zinc-500 tracking-widest uppercase font-mono">PostgreSQL 16 • halfvec(384)</span>
+        <div class="leading-tight">
+          <div class="text-white font-bold text-sm tracking-tight">Hybrid<span class="text-amberA">PGV</span></div>
+          <div class="text-[10px] font-mono text-zinc-500">PG16 • halfvec(384)</div>
         </div>
       </a>
 
-      <div class="hidden lg:flex items-center space-x-8 text-xs font-bold uppercase tracking-widest text-zinc-400">
-        <a href="#hld" class="hover:text-re-red transition">HLD Pipeline</a>
-        <a href="#simulator" class="hover:text-gold-400 transition">Tenant Simulator</a>
-        <a href="#benchmarks" class="hover:text-gold-400 transition">1M Benchmarks</a>
-        <a href="#comparison" class="hover:text-gold-400 transition">Design Choices</a>
-        <a href="#architect" class="hover:text-re-red transition">Architect Dossier</a>
-      </div>
+      <nav class="hidden xl:flex items-center gap-5 text-xs font-medium text-zinc-400">
+        <a href="#ch02" class="toc-link">Problem</a>
+        <a href="#ch03" class="toc-link">Objectives</a>
+        <a href="#ch04" class="toc-link">Architecture</a>
+        <a href="#ch05" class="toc-link">Workflow</a>
+        <a href="#ch06" class="toc-link">Optimizations</a>
+        <a href="#ch07" class="toc-link">Novelty</a>
+        <a href="#ch08" class="toc-link">Benchmarks</a>
+        <a href="#ch09" class="toc-link">Limits</a>
+        <a href="#ch10" class="toc-link">Verdict</a>
+      </nav>
 
-      <div class="flex items-center space-x-3">
-        <a href="https://chirantan17.github.io/Multi-Probe-Locality-Sensitive-Hashing/" target="_blank" rel="noopener noreferrer" class="hidden sm:flex items-center space-x-2 bg-titanium hover:bg-titanium-light border border-zinc-800 text-gold-400 text-xs px-3.5 py-2 rounded-xl font-mono uppercase tracking-wider transition">
-          <i class="fa-solid fa-layer-group text-xs"></i>
+      <div class="flex items-center gap-2 shrink-0 text-xs font-medium">
+        <a href="https://chirantan17.github.io/Multi-Probe-Locality-Sensitive-Hashing/" target="_blank" rel="noopener noreferrer"
+           class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surfaceHi border border-line text-amberA transition">
+          <i class="fa-solid fa-cubes text-[11px]"></i>
           <span>MP-LSH Studio</span>
         </a>
-        <a href="https://www.linkedin.com/in/chirantan-ghosh-01625a242/" target="_blank" rel="noopener noreferrer" class="bg-titanium hover:bg-titanium-light border border-zinc-800 text-zinc-200 text-xs px-3.5 py-2 rounded-xl font-mono uppercase tracking-wider transition flex items-center space-x-2">
-          <i class="fa-brands fa-linkedin text-sm text-[#0a66c2]"></i>
-          <span class="hidden sm:inline">LinkedIn</span>
+        <a href="https://www.linkedin.com/in/chirantan-ghosh-01625a242/" target="_blank" rel="noopener noreferrer"
+           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surfaceHi border border-line text-zinc-200 transition">
+          <i class="fa-brands fa-linkedin text-skyA"></i>
+          <span class="hidden md:inline">LinkedIn</span>
         </a>
-        <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval" target="_blank" rel="noopener noreferrer" class="bg-titanium hover:bg-titanium-light border border-zinc-800 text-zinc-200 text-xs px-3.5 py-2 rounded-xl font-mono uppercase tracking-wider transition flex items-center space-x-2">
-          <i class="fa-brands fa-github text-sm"></i>
-          <span class="hidden sm:inline">Source</span>
+        <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval" target="_blank" rel="noopener noreferrer"
+           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-bg hover:bg-zinc-200 font-semibold transition">
+          <i class="fa-brands fa-github"></i>
+          <span>GitHub</span>
         </a>
       </div>
     </div>
-  </nav>
+  </header>
 
-  <!-- CHAPTER 01: HERO SECTION -->
-  <section class="min-h-[calc(100vh-5rem)] flex flex-col justify-center items-center text-center px-6 py-16 relative bg-black">
-    <div class="inline-flex items-center space-x-2 bg-re-red/10 border border-re-red/30 px-4 py-1.5 rounded-full text-xs font-bold text-re-red tracking-widest uppercase mb-8">
-      <i class="fa-solid fa-server"></i>
-      <span>Independent Clean-Room R&amp;D Benchmark • 1,000,000 Real Vectors</span>
-    </div>
+    <!-- CHAPTER 01: HERO & EXECUTIVE SUMMARY -->
+  <section id="ch01" class="hero-glow grid-bg border-b border-line pt-20 pb-24 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="flex flex-wrap items-center gap-2.5 mb-7">
+        <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emeraldA/10 border border-emeraldA/30 text-emeraldA font-mono text-[11px] font-semibold">
+          <span class="w-1.5 h-1.5 rounded-full bg-emeraldA"></span>
+          Open-Source Case Study • Verified on Real Data
+        </span>
+        <span class="px-3 py-1 rounded-full bg-surface border border-line text-zinc-400 font-mono text-[11px]">
+          1,000,000 Real Passages • 50 Separate Organization Spaces
+        </span>
+      </div>
 
-    <h1 class="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-[1.15] uppercase text-zinc-100 max-w-5xl animate-thesis">
-      "CUTTING 1M-VECTOR INDEX RAM IN HALF, <br />
-      <span class="text-transparent bg-clip-text bg-gradient-to-r from-zinc-200 via-zinc-400 to-zinc-600">WITH 97.6% RECALL@10 AT 6.08 MS."</span>
-    </h1>
+      <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-3">Chapter 01 — The Big Idea (No Jargon)</p>
+      <h1 class="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.08] text-white max-w-4xl">
+        Finding the right answer across a million pages—without building two separate filing systems.
+      </h1>
 
-    <div class="mt-10 pt-8 border-t border-zinc-900 w-full max-w-2xl flex flex-col items-center">
-      <h2 class="text-xl sm:text-2xl font-black tracking-[0.22em] uppercase text-re-red">
-        POSTGRESQL 16 + PGVECTOR
-      </h2>
-      <div class="text-zinc-400 font-mono text-xs uppercase tracking-[0.18em] mt-2">
-        wikimedia/wikipedia (20231101.en) • all-MiniLM-L6-v2 • halfvec(384)
+      <div class="mt-7 max-w-3xl space-y-4 text-base sm:text-lg text-zinc-300 leading-relaxed">
+        <p class="drop-cap">
+          Imagine a university or company with 50 departments sharing one search bar. A student types a question in plain English and expects the right answer immediately—even if they don’t use the exact words printed in the document. At the same time, they must <em>only</em> see files their department is allowed to view.
+        </p>
+        <p class="text-zinc-400 text-base">
+          To make that work, most teams end up paying for and maintaining <strong class="text-white">two separate systems</strong>: one for files and permissions, and another just for “smart” meaning-based search. Over time, those two systems fall out of sync. In this project, we tested whether <strong class="text-white">a single, well-tuned database</strong> (PostgreSQL) can do both jobs at once—tested on <strong class="text-white">1,000,000 real Wikipedia passages</strong> split across 50 separate organization spaces.
+        </p>
       </div>
-      <p class="text-zinc-500 text-xs max-w-lg mt-4 leading-relaxed">
-        Evaluating whether a single transactional PostgreSQL instance with mandatory <span class="font-mono text-zinc-300">tenant_id</span> pre-filtering, parallel <span class="font-mono text-zinc-300">halfvec(384)</span> HNSW indexing, and Reciprocal Rank Fusion (<span class="font-mono text-zinc-300">k=60</span>) can replace a separate managed vector database.
-      </p>
-    </div>
 
-    <!-- 4 KPI TILES -->
-    <div class="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-4 w-full max-w-4xl">
-      <div class="bg-charcoal border border-titanium rounded-2xl p-4 text-center">
-        <div class="text-[10px] font-mono uppercase tracking-widest text-zinc-500">1M HNSW Index Size</div>
-        <div class="text-2xl font-black font-mono text-gold-400 mt-1">1,116 MB</div>
-        <div class="text-[10px] font-mono text-zinc-500 mt-0.5">halfvec(384) • 1,836 MB heap</div>
+      <!-- PLAIN-ENGLISH KPI STRIP -->
+      <div class="mt-12 grid grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-2xl overflow-hidden shadow-2xl">
+        <div class="bg-surface p-6">
+          <div class="text-xs font-mono uppercase tracking-wider text-zinc-500">Search Map Size</div>
+          <div class="text-3xl font-bold font-mono text-amberA tabular mt-1.5">~1.1 GB</div>
+          <div class="text-xs text-zinc-400 mt-1">Fits 1M pages in ~50% less memory</div>
+        </div>
+        <div class="bg-surface p-6">
+          <div class="text-xs font-mono uppercase tracking-wider text-zinc-500">One-Time Setup</div>
+          <div class="text-3xl font-bold font-mono text-white tabular mt-1.5">2m 25s</div>
+          <div class="text-xs text-zinc-400 mt-1">Indexes all 1M pages (144.69 s)</div>
+        </div>
+        <div class="bg-surface p-6">
+          <div class="text-xs font-mono uppercase tracking-wider text-zinc-500">Accuracy (Strict Filter)</div>
+          <div class="text-3xl font-bold font-mono text-emeraldA tabular mt-1.5">10 / 10</div>
+          <div class="text-xs text-zinc-400 mt-1">Found every top match (1.000 R@10)</div>
+        </div>
+        <div class="bg-surface p-6">
+          <div class="text-xs font-mono uppercase tracking-wider text-zinc-500">Blank Results</div>
+          <div class="text-3xl font-bold font-mono text-emeraldA tabular mt-1.5">0%</div>
+          <div class="text-xs text-zinc-400 mt-1">Never returned an empty page</div>
+        </div>
       </div>
-      <div class="bg-charcoal border border-titanium rounded-2xl p-4 text-center">
-        <div class="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Parallel Build Time</div>
-        <div class="text-2xl font-black font-mono text-white mt-1">144.69 s</div>
-        <div class="text-[10px] font-mono text-zinc-500 mt-0.5">4 workers • 3 GB work_mem</div>
-      </div>
-      <div class="bg-charcoal border border-titanium rounded-2xl p-4 text-center">
-        <div class="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Tight Selectivity</div>
-        <div class="text-2xl font-black font-mono text-emerald-400 mt-1">1.000</div>
-        <div class="text-[10px] font-mono text-zinc-500 mt-0.5">R@10 @ 0.5% pre-filtered</div>
-      </div>
-      <div class="bg-charcoal border border-titanium rounded-2xl p-4 text-center">
-        <div class="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Zero-Result Rate</div>
-        <div class="text-2xl font-black font-mono text-emerald-400 mt-1">0.0%</div>
-        <div class="text-[10px] font-mono text-zinc-500 mt-0.5">vs. 2.0%–98.0% post-filter</div>
-      </div>
-    </div>
 
-    <div class="mt-10 flex flex-wrap items-center justify-center gap-4">
-      <a href="#simulator" class="bg-re-red hover:bg-re-red-dark text-white font-bold text-xs uppercase tracking-widest px-8 py-3.5 rounded-xl transition shadow-lg shadow-re-red/20 flex items-center space-x-2">
-        <i class="fa-solid fa-terminal"></i>
-        <span>Launch Tenant Simulator</span>
-      </a>
-      <a href="#benchmarks" class="bg-charcoal hover:bg-titanium border border-titanium text-zinc-300 font-bold text-xs uppercase tracking-widest px-8 py-3.5 rounded-xl transition flex items-center space-x-2">
-        <i class="fa-solid fa-chart-line text-gold-400"></i>
-        <span>View 1M Benchmarks</span>
-      </a>
+      <div class="mt-6 flex flex-wrap items-center justify-between gap-4">
+        <p class="font-mono text-[11px] text-zinc-500 leading-relaxed">
+          Built on a laptop (RTX 3070 8 GB) • PostgreSQL 16.16 + pgvector • FastAPI • Scroll down for the deep technical breakdown
+        </p>
+        <div class="flex flex-wrap gap-2.5 text-xs font-semibold">
+          <a href="#ch02" class="px-4 py-2.5 rounded-xl bg-amberA text-bg hover:bg-amber-400 transition">Start the Story ↓</a>
+          <a href="#ch08" class="px-4 py-2.5 rounded-xl bg-surface hover:bg-surfaceHi border border-line text-white transition">Try the Live Simulator ↓</a>
+        </div>
+      </div>
     </div>
   </section>
 
-  <!-- CHAPTER 02: INTERACTIVE 3-LAYER HLD PIPELINE -->
-  <section id="hld" class="max-w-6xl mx-auto px-6 py-24 border-t border-titanium">
-    <div class="text-center max-w-3xl mx-auto mb-14">
-      <h2 class="text-xs font-mono uppercase tracking-[0.3em] text-re-red mb-2">System Architecture</h2>
-      <h3 class="text-3xl sm:text-4xl font-black text-white uppercase tracking-tight">3-Layer Retrieval Pipeline (HLD)</h3>
-      <p class="text-zinc-400 text-sm mt-3">Click any layer below to inspect its exact SQL/Python choice, bottleneck resolved, and measured numbers.</p>
-    </div>
-
-    <div class="grid lg:grid-cols-3 gap-6 mb-8">
-      <button onclick="selectLayer(0)" id="layer-card-0" class="layer-node active text-left bg-charcoal border border-titanium rounded-2xl p-6 cursor-pointer">
-        <div class="flex items-center justify-between mb-3">
-          <span class="text-gold-400 font-mono text-[10px] font-bold uppercase tracking-wider">Layer 01 • Ingestion</span>
-          <span class="font-mono text-xs text-zinc-400">~1,501 ch/s</span>
-        </div>
-        <h4 class="font-black text-base text-white uppercase mb-2">GPU FP16 &amp; COPY Load</h4>
-        <p class="text-zinc-400 text-xs leading-relaxed">
-          Streams <span class="font-mono text-zinc-200">wikimedia/wikipedia</span>, encodes 384-D vectors on RTX 3070 FP16, and loads via <span class="font-mono text-emerald-400">copy.write_row()</span>.
-        </p>
-        <div class="mt-4 pt-3 border-t border-titanium font-mono text-[11px] text-zinc-400">
-          1M Encode: <span class="text-gold-400 font-bold">667.1s</span> &bull; Load: <span class="text-emerald-400 font-bold">394.69s</span>
-        </div>
-      </button>
-
-      <button onclick="selectLayer(1)" id="layer-card-1" class="layer-node text-left bg-charcoal border border-titanium rounded-2xl p-6 cursor-pointer">
-        <div class="flex items-center justify-between mb-3">
-          <span class="text-re-red font-mono text-[10px] font-bold uppercase tracking-wider">Layer 02 • Serving</span>
-          <span class="font-mono text-xs text-zinc-400">1.49–6.08 ms</span>
-        </div>
-        <h4 class="font-black text-base text-white uppercase mb-2">FastAPI + Pre-Filter + RRF</h4>
-        <p class="text-zinc-400 text-xs leading-relaxed">
-          Enforces <span class="font-mono text-emerald-400">tenant_id</span> B-tree pre-filter before running parallel <span class="font-mono text-gold-400">HNSW</span> dense and <span class="font-mono text-zinc-200">tsvector</span> GIN sparse scans.
-        </p>
-        <div class="mt-4 pt-3 border-t border-titanium font-mono text-[11px] text-zinc-400">
-          R@10: <span class="text-emerald-400 font-bold">0.976</span> &bull; Total Table: <span class="text-gold-400 font-bold">4,764 MB</span>
-        </div>
-      </button>
-
-      <button onclick="selectLayer(2)" id="layer-card-2" class="layer-node text-left bg-charcoal border border-titanium rounded-2xl p-6 cursor-pointer">
-        <div class="flex items-center justify-between mb-3">
-          <span class="text-emerald-400 font-mono text-[10px] font-bold uppercase tracking-wider">Layer 03 • RAG</span>
-          <span class="font-mono text-xs text-zinc-400">0.0% Leaks</span>
-        </div>
-        <h4 class="font-black text-base text-white uppercase mb-2">Tenant-Isolated Context</h4>
-        <p class="text-zinc-400 text-xs leading-relaxed">
-          Delivers ranked, permission-scoped chunks to downstream LLMs. Pairs with our <span class="font-mono text-gold-400">C++20 MP-LSH</span> engine one layer lower.
-        </p>
-        <div class="mt-4 pt-3 border-t border-titanium font-mono text-[11px] text-zinc-400">
-          Zero-Result: <span class="text-emerald-400 font-bold">0.0%</span> &bull; Cross-Tenant: <span class="text-emerald-400 font-bold">0 rows</span>
-        </div>
-      </button>
-    </div>
-
-    <div class="bg-charcoal border border-re-red/40 rounded-3xl p-6 sm:p-8 grid lg:grid-cols-12 gap-6 items-center">
-      <div class="lg:col-span-7 space-y-2">
-        <div id="insp-badge" class="text-[11px] font-mono font-bold uppercase tracking-widest text-gold-400">Layer 01 Inspector &bull; Offline Ingestion</div>
-        <h4 id="insp-title" class="text-xl font-black text-white uppercase">Binary-Safe copy.write_row() &amp; RTX 3070 FP16</h4>
-        <p id="insp-desc" class="text-zinc-400 text-xs sm:text-sm leading-relaxed">
-          Raw text COPY failed on UTF-8 octal escape sequences (\1130 in Wikipedia prose). Switching to psycopg v3 copy.write_row() loaded all 1,000,000 rows in 394.69s (~2,534 rows/sec). Encoding with all-MiniLM-L6-v2 under CUDA 12.6 + FP16 achieved ~1,501 chunks/sec (667.1s total).
-        </p>
-      </div>
+  <!-- CHAPTER 02: PROBLEM STATEMENT -->
+  <section id="ch02" class="bg-band border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto grid lg:grid-cols-12 gap-12 items-start">
       <div class="lg:col-span-5">
-        <pre id="insp-code" class="bg-obsidian border border-titanium rounded-xl p-4 font-mono text-[11px] text-zinc-300 overflow-x-auto leading-relaxed">with cur.copy("COPY document_chunks_1m FROM STDIN") as copy:
-    for row in batch:
-        copy.write_row(row)  # safe UTF-8 escaping</pre>
-      </div>
-    </div>
-  </section>
-
-  <!-- CHAPTER 03: INTERACTIVE MULTI-TENANT SIMULATOR -->
-  <section id="simulator" class="max-w-7xl mx-auto px-6 py-24 border-t border-titanium">
-    <div class="text-center max-w-3xl mx-auto mb-12">
-      <div class="inline-block bg-zinc-900 border border-titanium text-re-red font-mono text-[10px] uppercase tracking-[0.25em] px-3 py-1 rounded-full mb-3">
-        Interactive Diagnostic Simulator
-      </div>
-      <h3 class="text-3xl sm:text-4xl font-black text-white uppercase tracking-tight">Pre-Filter vs. Post-Filter vs. Hybrid RRF</h3>
-      <p class="text-zinc-400 text-sm mt-3">Toggle selectivity bucket and retrieval strategy to inspect exact measured 1M <span class="font-mono text-zinc-200">halfvec(384)</span> telemetry.</p>
-    </div>
-
-    <div class="bg-charcoal border border-titanium p-6 sm:p-8 rounded-3xl grid lg:grid-cols-3 gap-8">
-      <div class="space-y-3">
-        <div class="flex gap-2 mb-4">
-          <button onclick="setSimBucket('high_0.5pct')" id="sim-b-high" class="flex-1 py-2.5 rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider bg-re-red text-white border border-re-red transition cursor-pointer">
-            high_0.5pct
-          </button>
-          <button onclick="setSimBucket('broad_tenant')" id="sim-b-broad" class="flex-1 py-2.5 rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider bg-obsidian text-zinc-400 border border-titanium hover:text-white transition cursor-pointer">
-            broad_tenant
-          </button>
-        </div>
-
-        <button onclick="setSimStrategy('dense_pre_ef100')" id="sim-s-pre" class="w-full text-left p-4 rounded-xl border border-gold-500/50 bg-titanium transition cursor-pointer">
-          <div class="flex justify-between items-center">
-            <span class="font-bold text-xs uppercase text-gold-400">1. Pre-Filter HNSW (ef=100)</span>
-            <span class="text-[10px] font-mono text-emerald-400">Recommended</span>
-          </div>
-          <p class="text-[11px] text-zinc-400 mt-1">Filters <span class="font-mono">tenant_id</span> before ranking; zero leaks.</p>
-        </button>
-
-        <button onclick="setSimStrategy('dense_pre_ef200')" id="sim-s-pre200" class="w-full text-left p-4 rounded-xl border border-titanium bg-obsidian hover:bg-titanium transition cursor-pointer">
-          <div class="flex justify-between items-center">
-            <span class="font-bold text-xs uppercase text-white">2. Pre-Filter HNSW (ef=200)</span>
-            <span class="text-[10px] font-mono text-zinc-400">Peak Recall</span>
-          </div>
-          <p class="text-[11px] text-zinc-400 mt-1">Widens search queue for 0.976–1.000 R@10.</p>
-        </button>
-
-        <button onclick="setSimStrategy('dense_post_x10')" id="sim-s-post" class="w-full text-left p-4 rounded-xl border border-titanium bg-obsidian hover:bg-titanium transition cursor-pointer">
-          <div class="flex justify-between items-center">
-            <span class="font-bold text-xs uppercase text-re-red">3. Naive Post-Filter (x10)</span>
-            <span class="text-[10px] font-mono text-re-red">Drops Matches</span>
-          </div>
-          <p class="text-[11px] text-zinc-400 mt-1">Global top-K then <span class="font-mono">WHERE tenant_id = ?</span>.</p>
-        </button>
-
-        <button onclick="setSimStrategy('hybrid_rrf')" id="sim-s-rrf" class="w-full text-left p-4 rounded-xl border border-titanium bg-obsidian hover:bg-titanium transition cursor-pointer">
-          <div class="flex justify-between items-center">
-            <span class="font-bold text-xs uppercase text-white">4. Hybrid RRF (Dense + GIN)</span>
-            <span class="text-[10px] font-mono text-gold-400">k=60 Fusion</span>
-          </div>
-          <p class="text-[11px] text-zinc-400 mt-1">Semantic meaning + exact policy/acronym match.</p>
-        </button>
-      </div>
-
-      <div class="lg:col-span-2 flex flex-col justify-between space-y-6 bg-obsidian border border-titanium rounded-2xl p-6">
-        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-titanium">
-          <div>
-            <div class="text-[10px] font-mono uppercase text-zinc-500">Active Scenario</div>
-            <div id="sim-scenario-title" class="text-sm font-bold text-white mt-0.5">Tight Multi-Tenant Audit (high_0.5pct selectivity)</div>
-          </div>
-          <span class="bg-emerald-950 text-emerald-400 border border-emerald-800 px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase">Measured 1M halfvec(384)</span>
-        </div>
-
-        <div class="grid grid-cols-3 gap-4 font-mono text-center">
-          <div class="bg-charcoal border border-titanium rounded-xl p-4">
-            <div class="text-[10px] text-zinc-500 uppercase">p50 Latency</div>
-            <div id="sim-p50" class="text-2xl font-black text-gold-400 mt-1">1.52 ms</div>
-          </div>
-          <div class="bg-charcoal border border-titanium rounded-xl p-4">
-            <div class="text-[10px] text-zinc-500 uppercase">Recall@10</div>
-            <div id="sim-r10" class="text-2xl font-black text-emerald-400 mt-1">1.000</div>
-          </div>
-          <div class="bg-charcoal border border-titanium rounded-xl p-4">
-            <div class="text-[10px] text-zinc-500 uppercase">Zero-Result</div>
-            <div id="sim-zero" class="text-2xl font-black text-white mt-1">0.0%</div>
-          </div>
-        </div>
-
-        <div id="sim-explain" class="bg-charcoal border-l-4 border-emerald-500 border border-titanium rounded-xl p-4 text-xs sm:text-sm text-zinc-300 leading-relaxed">
-          <strong class="text-emerald-400">Strict Pre-Filter Win:</strong> Searches only the exact tenant scope first—hitting <strong class="font-mono text-white">1.000 R@10</strong> in <strong class="font-mono text-white">1.52 ms</strong> with <strong class="font-mono text-white">0.0%</strong> empty responses.
-        </div>
-
-        <div class="bg-black border border-titanium p-3.5 rounded-xl font-mono text-[11px] leading-relaxed text-zinc-400 h-24 overflow-y-auto terminal-scroll" id="simLog">
-          <div>&gt; Ready. Select a bucket or strategy to inspect live 1M telemetry.</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- CHAPTER 04: 1M BENCHMARK SUITE & BUILD FIX -->
-  <section id="benchmarks" class="max-w-6xl mx-auto px-6 py-24 border-t border-titanium">
-    <div class="text-center max-w-3xl mx-auto mb-12">
-      <h2 class="text-xs font-mono uppercase tracking-[0.3em] text-re-red mb-2">Empirical Verification</h2>
-      <h3 class="text-3xl sm:text-4xl font-black text-white uppercase tracking-tight">1,000,000-Row halfvec(384) Benchmarks</h3>
-      <p class="text-zinc-400 text-sm mt-3">50 evaluation queries &times; 3 selectivity buckets on Docker PostgreSQL 16.16 (shm_size: '4gb').</p>
-    </div>
-
-    <div class="bg-charcoal border border-titanium rounded-3xl p-6 sm:p-8 space-y-6">
-      <div class="flex flex-col sm:flex-row items-center justify-between gap-4 pb-6 border-b border-titanium">
-        <div>
-          <div class="text-white font-bold text-base uppercase">Latency &amp; Recall Telemetry</div>
-          <div class="text-zinc-500 font-mono text-xs">Table: document_chunks_1m &bull; heap 1,836 MB &bull; HNSW 1,116 MB &bull; total 4,764 MB</div>
-        </div>
-        <button onclick="toggleUnindexed()" id="btn-unindexed" class="bg-re-red/10 hover:bg-re-red/20 border border-re-red/40 text-re-red font-bold text-xs uppercase tracking-widest px-5 py-2.5 rounded-xl transition cursor-pointer">
-          Show Unindexed (~413.72 ms)
-        </button>
-      </div>
-
-      <div class="grid lg:grid-cols-2 gap-6">
-        <div class="bg-obsidian border border-titanium rounded-2xl p-5">
-          <div class="text-xs font-mono uppercase text-zinc-400 mb-3">1. p50 Latency (ms) by Strategy</div>
-          <div class="h-64"><canvas id="chart-latency"></canvas></div>
-        </div>
-        <div class="bg-obsidian border border-titanium rounded-2xl p-5">
-          <div class="text-xs font-mono uppercase text-zinc-400 mb-3">2. Recall@10 vs. ef_search (broad_tenant)</div>
-          <div class="h-64"><canvas id="chart-recall"></canvas></div>
-        </div>
-      </div>
-
-      <!-- 1M BUILD BOTTLENECK FIX -->
-      <div class="pt-6 border-t border-titanium grid md:grid-cols-2 gap-6 font-mono text-xs">
-        <div class="bg-obsidian border border-re-red/40 rounded-2xl p-5 space-y-2">
-          <div class="text-re-red font-bold uppercase text-[10px]">Before &bull; Single-Worker Disk Spill</div>
-          <div class="text-zinc-400">shm_size: <span class="text-re-red">1 GB</span> | work_mem: <span class="text-re-red">768 MB</span> | workers: <span class="text-re-red">0</span></div>
-          <div class="w-full bg-titanium h-2.5 rounded-full overflow-hidden"><div class="bg-re-red h-full" style="width: 54.3%"></div></div>
-          <div class="text-[11px] text-re-red">Spilled to disk after 542,960 / 1,000,000 tuples</div>
-        </div>
-
-        <div class="bg-obsidian border border-emerald-500/40 rounded-2xl p-5 space-y-2">
-          <div class="text-emerald-400 font-bold uppercase text-[10px]">After &bull; Parallel In-RAM Build</div>
-          <div class="text-zinc-400">shm_size: <span class="text-emerald-400">4 GB</span> | work_mem: <span class="text-emerald-400">3 GB</span> | workers: <span class="text-emerald-400">4</span></div>
-          <div class="w-full bg-titanium h-2.5 rounded-full overflow-hidden"><div class="bg-emerald-400 h-full" style="width: 100%"></div></div>
-          <div class="text-[11px] text-emerald-400">Built in 144.69s (2m 24.7s) &bull; VACUUM ANALYZE: 1.62s</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- CHAPTER 05: DESIGN CHOICES COMPARISON -->
-  <section id="comparison" class="max-w-6xl mx-auto px-6 py-24 border-t border-titanium">
-    <div class="text-center max-w-3xl mx-auto mb-12">
-      <h2 class="text-xs font-mono uppercase tracking-[0.3em] text-re-red mb-2">Architectural Defense</h2>
-      <h3 class="text-3xl sm:text-4xl font-black text-white uppercase tracking-tight">Why This Isn't Just SQL</h3>
-    </div>
-
-    <div class="bg-charcoal border border-titanium rounded-3xl p-6 sm:p-8 overflow-x-auto">
-      <table class="w-full text-left font-mono text-xs">
-        <thead>
-          <tr class="text-zinc-500 border-b border-titanium uppercase text-[10px]">
-            <th class="py-3 px-4">Dimension</th>
-            <th class="py-3 px-4 text-re-red">Naive SQL + Post-Filter</th>
-            <th class="py-3 px-4 text-emerald-400">Our AI Systems Design</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-titanium">
-          <tr>
-            <td class="py-4 px-4 font-bold text-white">Representation</td>
-            <td class="py-4 px-4 text-zinc-400">ILIKE / exact keyword match</td>
-            <td class="py-4 px-4 text-zinc-200">all-MiniLM-L6-v2 384-D FP16 CUDA (~1,501 ch/s)</td>
-          </tr>
-          <tr>
-            <td class="py-4 px-4 font-bold text-white">Vector Precision</td>
-            <td class="py-4 px-4 text-zinc-400">float32 (vector(384))</td>
-            <td class="py-4 px-4 text-gold-400 font-bold">halfvec(384) — 1,116 MB index at 1M</td>
-          </tr>
-          <tr>
-            <td class="py-4 px-4 font-bold text-white">Index Structure</td>
-            <td class="py-4 px-4 text-zinc-400">Exact scan (~413.72 ms at 1M)</td>
-            <td class="py-4 px-4 text-emerald-400 font-bold">HNSW (m=16, ef_c=64) → 0.976 R@10 at 6.08 ms</td>
-          </tr>
-          <tr>
-            <td class="py-4 px-4 font-bold text-white">Score Fusion</td>
-            <td class="py-4 px-4 text-zinc-400">Single distance or lexical rank</td>
-            <td class="py-4 px-4 text-zinc-200">Reciprocal Rank Fusion (RRF k=60)</td>
-          </tr>
-          <tr class="bg-re-red/5">
-            <td class="py-4 px-4 font-bold text-white">Tenant Isolation</td>
-            <td class="py-4 px-4 text-re-red font-bold">0.780 R@10 / 2.0% zero-result</td>
-            <td class="py-4 px-4 text-emerald-400 font-bold">1.000 R@10 / 0.0% zero-result (Pre-Filter)</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- CHAPTER 06: ARCHITECT DOSSIER -->
-  <section id="architect" class="max-w-4xl mx-auto px-6 py-24 border-t border-titanium">
-    <div class="text-center max-w-3xl mx-auto mb-12">
-      <h2 class="text-xs font-mono uppercase tracking-[0.3em] text-re-red mb-2">Engineering Dossier</h2>
-      <h3 class="text-3xl sm:text-4xl font-black text-white uppercase tracking-tight">Built &amp; Verified By</h3>
-    </div>
-
-    <div class="bg-charcoal border border-titanium rounded-3xl p-8 sm:p-10 flex flex-col md:flex-row items-center md:items-start justify-between gap-8">
-      <div class="flex-1 text-center md:text-left">
-        <div class="inline-block bg-zinc-900 border border-zinc-800 text-re-red text-[10px] font-mono uppercase tracking-widest px-3 py-0.5 rounded-full mb-2">
-          Independent Clean-Room R&amp;D Benchmark
-        </div>
-        <h4 class="text-2xl sm:text-3xl font-black text-white uppercase tracking-tight">Chirantan Ghosh</h4>
-        <div class="text-xs font-mono text-zinc-400 mt-1">M.Tech in Computer Science &bull; BITS Pilani, Hyderabad Campus</div>
-        <p class="text-zinc-400 text-xs sm:text-sm mt-3 leading-relaxed">
-          Built on public data (<span class="font-mono text-zinc-200">wikimedia/wikipedia</span> + <span class="font-mono text-zinc-200">all-MiniLM-L6-v2</span>). Includes reproducible Docker setup, FastAPI async service, 10k/100k/1M benchmark artifacts, and passing GitHub Actions CI.
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 02 — Problem Statement</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
+          Three ways multi-tenant search quietly goes wrong.
+        </h2>
+        <blockquote class="mt-7 border-l-2 border-amberA pl-5 text-lg text-zinc-200 leading-relaxed font-medium">
+          “Filtering after the search is the quiet killer: the database finds the best matches across everyone, then discards the ones you are not allowed to see.”
+        </blockquote>
+        <p class="mt-5 text-sm text-zinc-400 leading-relaxed">
+          None of these failures crash your API with a 500 error. The search box still returns HTTP 200—just with worse, stale, or completely empty results when permissions get tight.
         </p>
+      </div>
 
-        <div class="mt-6 flex flex-wrap gap-3 justify-center md:justify-start">
-          <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval" target="_blank" rel="noopener noreferrer" class="bg-re-red hover:bg-re-red-dark text-white text-xs font-bold uppercase tracking-wider px-5 py-3 rounded-xl transition flex items-center space-x-2">
-            <i class="fa-brands fa-github text-sm"></i>
-            <span>GitHub Repo</span>
-          </a>
-          <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval/blob/main/docs/architecture.md" target="_blank" rel="noopener noreferrer" class="bg-titanium hover:bg-titanium-light border border-zinc-700 text-zinc-200 text-xs font-bold uppercase tracking-wider px-5 py-3 rounded-xl transition">
-            Architecture Docs
-          </a>
-          <a href="https://chirantan17.github.io/Multi-Probe-Locality-Sensitive-Hashing/" target="_blank" rel="noopener noreferrer" class="bg-titanium hover:bg-titanium-light border border-gold-500/40 text-gold-400 text-xs font-bold uppercase tracking-wider px-5 py-3 rounded-xl transition">
-            C++20 MP-LSH Studio &nearr;
-          </a>
+      <div class="lg:col-span-7 space-y-4">
+        <div class="glass-card rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-base font-bold text-white flex items-center gap-2.5">
+              <span class="w-6 h-6 rounded-md bg-roseA/15 text-roseA flex items-center justify-center font-mono text-xs">1</span>
+              Keyword search misses meaning
+            </h3>
+            <span class="font-mono text-xs text-roseA bg-roseA/10 border border-roseA/25 px-2.5 py-0.5 rounded-full">0.110 R@10</span>
+          </div>
+          <p class="text-sm text-zinc-400 leading-relaxed">
+            Imagine a researcher searching for <em>“heart attack treatment”</em> when the most relevant paper is titled <em>“management of myocardial infarction.”</em> Lexical search sees zero shared tokens. In our 1M benchmark, the keyword-only branch (<code class="font-mono text-zinc-200">sparse_gin</code>) recovered only <strong class="text-roseA font-mono">0.110</strong> of the true nearest neighbors and returned empty results on <strong class="text-roseA font-mono">4.0%</strong> of queries.
+          </p>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-base font-bold text-white flex items-center gap-2.5">
+              <span class="w-6 h-6 rounded-md bg-amberA/15 text-amberA flex items-center justify-center font-mono text-xs">2</span>
+              Dual-database setups drift apart
+            </h3>
+            <span class="font-mono text-xs text-amberA bg-amberA/10 border border-amberA/25 px-2.5 py-0.5 rounded-full">Dual-Write Risk</span>
+          </div>
+          <p class="text-sm text-zinc-400 leading-relaxed">
+            BOLTing a separate managed vector database onto PostgreSQL forces every document write to succeed in two places. When one fails, search silently serves stale or deleted content. You pay for a second infrastructure tier, operate a second backup pipeline, and have to keep tenant permissions synchronized across both.
+          </p>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-base font-bold text-white flex items-center gap-2.5">
+              <span class="w-6 h-6 rounded-md bg-roseA/15 text-roseA flex items-center justify-center font-mono text-xs">3</span>
+              Post-filtering collapses under strict permissions
+            </h3>
+            <span class="font-mono text-xs text-roseA bg-roseA/10 border border-roseA/25 px-2.5 py-0.5 rounded-full">0.780 R@10 • 2.0% Empty</span>
+          </div>
+          <p class="text-sm text-zinc-400 leading-relaxed">
+            When an engine fetches global top-K vectors first and applies <code class="font-mono text-zinc-200">WHERE tenant_id = ?</code> afterward, strict tenants lose most of their true matches. On our tightest bucket (<code class="font-mono text-zinc-200">high_0.5pct</code>), <code class="font-mono text-zinc-200">dense_post_x10</code> fell to <strong class="text-roseA font-mono">0.780 R@10</strong>, spiked to <strong class="text-roseA font-mono">12.32 ms</strong> p50, and returned zero rows for <strong class="text-roseA font-mono">2.0%</strong> of queries.
+          </p>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- FOOTER -->
-  <footer class="max-w-6xl mx-auto px-6 py-12 border-t border-titanium text-xs text-zinc-600 flex flex-col sm:flex-row items-center justify-between gap-4">
-    <div class="flex items-center space-x-2 font-mono">
-      <span class="font-bold uppercase tracking-wider text-zinc-400">Hybrid Vector &amp; Metadata Retrieval</span>
-      <span>•</span>
-      <span>PostgreSQL 16.16 / pgvector / FastAPI</span>
+  <!-- CHAPTER 03: OBJECTIVES -->
+  <section id="ch03" class="bg-bg border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-12">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 03 — Project Objectives</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Four concrete goals we set out to prove.</h2>
+        <p class="mt-3 text-zinc-400 leading-relaxed">
+          A benchmark is only credible when you define the pass criteria before running the numbers. We committed to four engineering objectives and scored the final system against them in Chapter 10.
+        </p>
+      </div>
+
+      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono text-xs text-emeraldA font-semibold">GOAL 01</span>
+            <h3 class="text-lg font-bold text-white mt-2">Zero Cross-Tenant Leaks</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Enforce tenant isolation by construction—a mandatory <code class="font-mono text-zinc-200">tenant_id</code> pre-filter on every query path, never an optional filter bolted on after ranking.</p>
+          </div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-emeraldA">Target: Mandatory B-tree gate</div>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono text-xs text-amberA font-semibold">GOAL 02</span>
+            <h3 class="text-lg font-bold text-white mt-2">Sub-10 ms at 1M Scale</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Keep median dense and hybrid search latency responsive enough for interactive search boxes and real-time RAG pipelines across one million rows.</p>
+          </div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-amberA">Target: &lt; 10 ms p50 latency</div>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono text-xs text-skyA font-semibold">GOAL 03</span>
+            <h3 class="text-lg font-bold text-white mt-2">~50% Vector RAM Saved</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Store normalized embeddings as 16-bit <code class="font-mono text-zinc-200">halfvec(384)</code> instead of 32-bit <code class="font-mono text-zinc-200">vector(384)</code> so the HNSW graph stays resident in RAM.</p>
+          </div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-skyA">Target: 768 B vs. 1,536 B / vec</div>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono text-xs text-zinc-300 font-semibold">GOAL 04</span>
+            <h3 class="text-lg font-bold text-white mt-2">Reproducible, Real Data</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Use real Wikipedia prose and a real neural encoder—not random Gaussian toy vectors—with reproducible Docker setup, raw CSV/JSON artifacts, and passing CI.</p>
+          </div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-zinc-300">Target: Public MIT + pytest 6/6</div>
+        </div>
+      </div>
     </div>
-    <div class="font-mono text-[11px]">MIT License • Chirantan17</div>
+  </section>
+
+  <!-- CHAPTER 04: ARCHITECTURE (INTERACTIVE INLINE SVG) -->
+  <section id="ch04" class="bg-band border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-10">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 04 — The Proposed Solution</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Two planes, one transactional database.</h2>
+        <p class="mt-3 text-zinc-400 leading-relaxed">
+          The system splits cleanly into an <strong class="text-white">Offline Data Plane</strong> (turning raw Wikipedia text into indexed rows) and an <strong class="text-white">Online Serving Plane</strong> (serving tenant-isolated hybrid queries). The decisive choice sits right in the middle of the serving path: the <code class="font-mono text-emeraldA">tenant_id</code> pre-filter executes first, feeding parallel dense and sparse searches merged with Reciprocal Rank Fusion (<code class="font-mono text-amberA">k=60</code>). <strong class="text-amberA">Click any node below</strong> to inspect its exact role, code sketch, and measured numbers.
+        </p>
+      </div>
+
+      <div class="glass-card rounded-2xl p-4 sm:p-6 overflow-x-auto scroll-thin">
+        <svg id="arch-svg" viewBox="0 0 1200 430" class="w-full min-w-[900px] h-auto block" role="img" aria-label="Two-plane hybrid vector and metadata retrieval architecture diagram"></svg>
+      </div>
+
+      <div id="arch-inspector" class="mt-5 glass-card rounded-2xl p-6 border-amberA/30"></div>
+    </div>
+  </section>
+
+  <!-- CHAPTER 05: COMPLETE WORKFLOW (TABS + 3-TIER PROGRESSION) -->
+  <section id="ch05" class="bg-bg border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-10">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 05 — The Complete Workflow</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">One passage’s journey, from Wikipedia to ranked context.</h2>
+        <p class="mt-3 text-zinc-400 leading-relaxed">Step through each stage of the pipeline to see what happens to the data and what we changed when things broke at scale.</p>
+      </div>
+
+      <div class="flex flex-wrap gap-2 mb-5" role="tablist">
+        <button class="wf-tab px-4 py-2 rounded-xl text-xs font-mono font-semibold border border-amberA bg-amberA/10 text-white transition cursor-pointer" data-tab="wf1">01 · Stream</button>
+        <button class="wf-tab px-4 py-2 rounded-xl text-xs font-mono font-semibold border border-line bg-surface text-zinc-400 hover:text-white transition cursor-pointer" data-tab="wf2">02 · Chunk</button>
+        <button class="wf-tab px-4 py-2 rounded-xl text-xs font-mono font-semibold border border-line bg-surface text-zinc-400 hover:text-white transition cursor-pointer" data-tab="wf3">03 · Encode (FP16)</button>
+        <button class="wf-tab px-4 py-2 rounded-xl text-xs font-mono font-semibold border border-line bg-surface text-zinc-400 hover:text-white transition cursor-pointer" data-tab="wf4">04 · Bulk Load Fix</button>
+        <button class="wf-tab px-4 py-2 rounded-xl text-xs font-mono font-semibold border border-line bg-surface text-zinc-400 hover:text-white transition cursor-pointer" data-tab="wf5">05 · FastAPI Serve</button>
+      </div>
+
+      <div class="glass-card rounded-2xl p-6 sm:p-8">
+        <div id="wf1" class="wf-panel grid lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-7 space-y-3">
+            <h3 class="text-xl font-bold text-white">Streaming <code class="font-mono text-amberA">wikimedia/wikipedia</code></h3>
+            <p class="text-sm text-zinc-300 leading-relaxed">Instead of downloading tens of gigabytes before starting, the ingestion script streams <code class="font-mono text-zinc-200">20231101.en</code> article by article. Each generated chunk is mapped across <strong>50 institutional tenants</strong> with realistic metadata (<code class="font-mono text-zinc-200">tenant_id</code>, <code class="font-mono text-zinc-200">department</code>, <code class="font-mono text-zinc-200">doc_type</code>, <code class="font-mono text-zinc-200">access_level</code>, <code class="font-mono text-zinc-200">academic_year</code>), turning a public encyclopedia into a faithful multi-tenant document portal.</p>
+          </div>
+          <pre class="lg:col-span-5 bg-bg border border-line rounded-xl p-4 font-mono text-xs text-zinc-300 overflow-x-auto leading-relaxed">load_dataset(
+  "wikimedia/wikipedia",
+  "20231101.en",
+  streaming=True
+)</pre>
+        </div>
+
+        <div id="wf2" class="wf-panel hidden grid lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-7 space-y-3">
+            <h3 class="text-xl font-bold text-white">~180-Word Overlapping Chunks</h3>
+            <p class="text-sm text-zinc-300 leading-relaxed">Long articles are sliced into ~180-word passages with a <strong>30-word overlap</strong> (150-word stride). Overlap ensures sentences that straddle a chunk boundary keep their surrounding context in at least one passage, preventing recall drop on boundary-spanning questions.</p>
+          </div>
+          <pre class="lg:col-span-5 bg-bg border border-line rounded-xl p-4 font-mono text-xs text-zinc-300 overflow-x-auto leading-relaxed">window = 180
+overlap = 30
+stride = window - overlap  # 150 words
+chunks = [words[i:i+window] for i in range(0, len(words), stride)]</pre>
+        </div>
+
+        <div id="wf3" class="wf-panel hidden grid lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-7 space-y-3">
+            <h3 class="text-xl font-bold text-white">RTX 3070 CUDA FP16 Encoding</h3>
+            <p class="text-sm text-zinc-300 leading-relaxed">Every chunk is encoded with <code class="font-mono text-amberA">sentence-transformers/all-MiniLM-L6-v2</code> into an L2-normalized 384-D vector. Switching from CPU (~38.9 ch/s at 10k) to our RTX 3070 Laptop GPU under CUDA 12.6 + FP16 (batch size 512) pushed throughput to <strong class="text-emeraldA font-mono">1,501.0 chunks/sec</strong>—encoding all 1,000,000 passages in <strong class="text-white font-mono">667.1 seconds</strong> (~11.1 minutes).</p>
+          </div>
+          <pre class="lg:col-span-5 bg-bg border border-line rounded-xl p-4 font-mono text-xs text-zinc-300 overflow-x-auto leading-relaxed">model = SentenceTransformer(
+  "sentence-transformers/all-MiniLM-L6-v2",
+  device="cuda"
+).half()
+vecs = model.encode(batch, batch_size=512,
+                    normalize_embeddings=True)</pre>
+        </div>
+
+        <div id="wf4" class="wf-panel hidden grid lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-7 space-y-3">
+            <h3 class="text-xl font-bold text-white">The <code class="font-mono text-roseA">\1130</code> UTF-8 Escape Bug &amp; Bulk Load Fix</h3>
+            <p class="text-sm text-zinc-300 leading-relaxed">Our first attempt used PostgreSQL’s text-format <code class="font-mono text-zinc-200">COPY</code>, which crashed on rare Wikipedia characters turned into octal escapes like <code class="font-mono text-roseA">\1130</code> (invalid UTF-8). Switching to <code class="font-mono text-emeraldA">psycopg</code> v3 <code class="font-mono text-emeraldA">copy.write_row()</code> streams typed rows cleanly with zero escaping errors—loading all 1,000,000 rows in <strong class="text-emeraldA font-mono">394.69 s</strong> (<strong class="text-white font-mono">2,534 rows/s</strong>).</p>
+          </div>
+          <pre class="lg:col-span-5 bg-bg border border-line rounded-xl p-4 font-mono text-xs text-amberA overflow-x-auto leading-relaxed">with cur.copy("COPY document_chunks_1m (...) FROM STDIN") as copy:
+    for row in batch:
+        copy.write_row(row)  # binary/UTF-8 safe</pre>
+        </div>
+
+        <div id="wf5" class="wf-panel hidden grid lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-7 space-y-3">
+            <h3 class="text-xl font-bold text-white">FastAPI + asyncpg Hybrid Serving</h3>
+            <p class="text-sm text-zinc-300 leading-relaxed">A lightweight FastAPI service manages an <code class="font-mono text-zinc-200">asyncpg</code> connection pool. Incoming <code class="font-mono text-zinc-200">POST /v1/search/hybrid</code> requests apply the mandatory <code class="font-mono text-emeraldA">tenant_id</code> pre-filter, execute dense HNSW and sparse GIN branches, fuse rankings via Reciprocal Rank Fusion (<code class="font-mono text-amberA">k=60</code>), and return the top 10 chunks.</p>
+          </div>
+          <pre class="lg:col-span-5 bg-bg border border-line rounded-xl p-4 font-mono text-xs text-emeraldA overflow-x-auto leading-relaxed">async with pool.acquire() as con:
+    rows = await con.fetch(
+        HYBRID_RRF_SQL, qvec, tenant_id, qtext
+    )</pre>
+        </div>
+      </div>
+
+      <!-- 3-TIER PROGRESSION -->
+      <div class="mt-10 grid md:grid-cols-3 gap-px bg-line border border-line rounded-2xl overflow-hidden">
+        <div class="bg-surface p-6">
+          <div class="font-mono text-xs text-zinc-500 uppercase">Tier 1 • 10,000 Chunks</div>
+          <div class="text-lg font-bold text-white mt-1"><code class="font-mono">vector(384)</code></div>
+          <div class="mt-3 space-y-1 font-mono text-xs text-zinc-400">
+            <div>Encode: <span class="text-zinc-200">~38.9 ch/s (CPU)</span></div>
+            <div>Load: <span class="text-zinc-200">14.63 s (~683 rows/s)</span></div>
+            <div>HNSW ef100: <span class="text-emeraldA font-semibold">3.34 ms p50 · 1.000 R@10</span></div>
+          </div>
+        </div>
+        <div class="bg-surface p-6">
+          <div class="font-mono text-xs text-zinc-500 uppercase">Tier 2 • 100,000 Chunks</div>
+          <div class="text-lg font-bold text-white mt-1"><code class="font-mono">vector(384)</code></div>
+          <div class="mt-3 space-y-1 font-mono text-xs text-zinc-400">
+            <div>Encode: <span class="text-zinc-200">~642–663 ch/s (GPU)</span></div>
+            <div>Load: <span class="text-zinc-200">156.28 s (~640 rows/s)</span></div>
+            <div>HNSW ef100: <span class="text-emeraldA font-semibold">3.06 ms p50 · 0.964 R@10</span></div>
+          </div>
+        </div>
+        <div class="bg-surface p-6 border-t-2 md:border-t-0 md:border-l-2 border-amberA">
+          <div class="font-mono text-xs text-amberA uppercase font-semibold">Tier 3 • 1,000,000 Chunks</div>
+          <div class="text-lg font-bold text-white mt-1"><code class="font-mono text-amberA">halfvec(384)</code></div>
+          <div class="mt-3 space-y-1 font-mono text-xs text-zinc-400">
+            <div>Encode: <span class="text-white">1,501.0 ch/s (667.1 s)</span></div>
+            <div>Load: <span class="text-white">2,534 rows/s (394.69 s)</span></div>
+            <div>HNSW ef100: <span class="text-emeraldA font-semibold">5.08 ms p50 · 0.950 R@10</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHAPTER 06: OPTIMIZATIONS & BOTTLENECKS -->
+  <section id="ch06" class="bg-band border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto space-y-16">
+      <div class="max-w-3xl">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 06 — Optimizations &amp; What Went Wrong</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Cutting memory in half, and rescuing a stalled 1M index build.</h2>
+      </div>
+
+      <!-- PART A: HALFVEC MEMORY MATH -->
+      <div class="grid lg:grid-cols-12 gap-8 items-center">
+        <div class="lg:col-span-5 space-y-4">
+          <h3 class="text-xl font-bold text-white">1. <code class="font-mono text-amberA">halfvec(384)</code> vs. <code class="font-mono text-zinc-400">vector(384)</code></h3>
+          <p class="text-sm text-zinc-400 leading-relaxed">
+            Each embedding holds 384 numbers. Stored as 32-bit floats (<code class="font-mono text-zinc-200">vector(384)</code>), one vector takes <strong class="text-white font-mono">1,536 bytes</strong>. Switching to 16-bit floats (<code class="font-mono text-emeraldA">halfvec(384)</code>) cuts that in half to <strong class="text-emeraldA font-mono">768 bytes</strong>—shrinking both the table heap and HNSW graph so far more of the index fits in RAM.
+          </p>
+          <p class="text-sm text-zinc-400 leading-relaxed">
+            On disk, the completed 1,000,000-row table totals <strong class="text-white font-mono">4,764 MB</strong>: <span class="text-amberA font-mono">1,836 MB</span> heap, <span class="text-emeraldA font-mono">1,116 MB</span> HNSW index, and <span class="text-zinc-300 font-mono">1,812 MB</span> for GIN, B-trees, and TOAST.
+          </p>
+        </div>
+
+        <div class="lg:col-span-7 glass-card rounded-2xl p-6 space-y-6">
+          <div class="space-y-3">
+            <div>
+              <div class="flex justify-between font-mono text-xs mb-1.5">
+                <span class="text-zinc-300">float32 vector(384)</span>
+                <span class="text-roseA">384 × 4 B = 1,536 B / vector</span>
+              </div>
+              <div id="bytes-32" class="flex gap-0.5 h-7"></div>
+            </div>
+            <div>
+              <div class="flex justify-between font-mono text-xs mb-1.5">
+                <span class="text-emeraldA font-semibold">float16 halfvec(384)</span>
+                <span class="text-emeraldA">384 × 2 B = 768 B / vector (−50%)</span>
+              </div>
+              <div id="bytes-16" class="flex gap-0.5 h-7 w-1/2"></div>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-line">
+            <div class="flex justify-between font-mono text-xs mb-2">
+              <span class="text-white font-semibold">document_chunks_1m Disk Footprint</span>
+              <span class="text-zinc-400">4,764 MB Total</span>
+            </div>
+            <div class="flex h-11 rounded-lg overflow-hidden font-mono text-[11px] font-semibold text-bg gap-0.5">
+              <div style="flex:1836" class="bg-amberA flex items-center justify-center px-1">Heap 1,836</div>
+              <div style="flex:1116" class="bg-emeraldA flex items-center justify-center px-1">HNSW 1,116</div>
+              <div style="flex:1812" class="bg-zinc-600 text-white flex items-center justify-center px-1">GIN / B-tree / TOAST 1,812</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PART B: 1M BUILD STALL BEFORE VS AFTER -->
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="glass-card rounded-2xl p-6 border-roseA/40 space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-0.5 rounded-full bg-roseA/15 text-roseA font-mono text-[11px] font-semibold">Before • Disk Spill</span>
+            <span class="font-mono text-xs text-roseA">542,960 / 1,000,000</span>
+          </div>
+          <h3 class="text-lg font-bold text-white">Single-Worker Build Stalled</h3>
+          <pre class="bg-bg border border-line rounded-xl p-4 font-mono text-xs text-zinc-300 leading-relaxed">shm_size                         = 1gb
+maintenance_work_mem             = '768MB'
+max_parallel_maintenance_workers = 0</pre>
+          <div class="h-3 bg-line rounded-full overflow-hidden">
+            <div class="h-full bg-roseA rounded-full" style="width: 54.3%"></div>
+          </div>
+          <p class="text-sm text-zinc-400">The HNSW graph outgrew <code class="font-mono text-zinc-200">768MB</code> after <strong class="text-roseA font-mono">542,960 tuples</strong> (~54%), forcing PostgreSQL to spill to disk with random page I/O stalls.</p>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6 border-emeraldA/40 space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-0.5 rounded-full bg-emeraldA/15 text-emeraldA font-mono text-[11px] font-semibold">After • In-RAM Parallel</span>
+            <span class="font-mono text-xs text-emeraldA">1,000,000 / 1,000,000</span>
+          </div>
+          <h3 class="text-lg font-bold text-white">Completed in 144.69 s (2m 24.7s)</h3>
+          <pre class="bg-bg border border-line rounded-xl p-4 font-mono text-xs text-emeraldA leading-relaxed">shm_size                         = '4gb'  # 4.0G /dev/shm
+maintenance_work_mem             = '3GB'
+max_parallel_maintenance_workers = 4</pre>
+          <div class="h-3 bg-line rounded-full overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-amberA to-emeraldA rounded-full w-full"></div>
+          </div>
+          <p class="text-sm text-zinc-400"><code class="font-mono text-zinc-200">CREATE INDEX</code> finished cleanly in RAM in <strong class="text-emeraldA font-mono">144.69 s</strong>, followed by <code class="font-mono text-zinc-200">VACUUM ANALYZE</code> in <strong class="text-white font-mono">1.62 s</strong>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHAPTER 07: NOVELTY / WHY THIS ISN'T JUST SQL -->
+  <section id="ch07" class="bg-bg border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-10">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 07 — Why This Isn’t Just SQL</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Every design decision changes a measured result.</h2>
+        <p class="mt-3 text-zinc-400 leading-relaxed">Contrasting a naive SQL implementation against the systems architecture benchmarked in this repository.</p>
+      </div>
+
+      <div class="glass-card rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-line bg-surfaceHi/50 font-mono text-[11px] uppercase tracking-wider text-zinc-500">
+                <th class="py-3.5 px-5">Dimension</th>
+                <th class="py-3.5 px-5 text-roseA">Naive SQL + Post-Filtering</th>
+                <th class="py-3.5 px-5 text-emeraldA">Our AI Systems Design</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line">
+              <tr class="hover:bg-surfaceHi/40 transition">
+                <td class="py-4 px-5 font-semibold text-white">Representation</td>
+                <td class="py-4 px-5 text-zinc-400">Keywords (<code class="font-mono">ILIKE</code>) or float32 vectors</td>
+                <td class="py-4 px-5 text-zinc-200"><code class="font-mono text-amberA">all-MiniLM-L6-v2</code> 384-D FP16 CUDA (1,501 ch/s)</td>
+              </tr>
+              <tr class="hover:bg-surfaceHi/40 transition">
+                <td class="py-4 px-5 font-semibold text-white">Vector Precision</td>
+                <td class="py-4 px-5 text-zinc-400">1,536 B / vector (<code class="font-mono">vector(384)</code>)</td>
+                <td class="py-4 px-5 text-zinc-200">768 B / vector (<code class="font-mono text-emeraldA">halfvec(384)</code>) — 1,116 MB index</td>
+              </tr>
+              <tr class="hover:bg-surfaceHi/40 transition">
+                <td class="py-4 px-5 font-semibold text-white">Index Structure</td>
+                <td class="py-4 px-5 text-zinc-400">Sequential scan (~413.72 ms broad)</td>
+                <td class="py-4 px-5 text-zinc-200">HNSW (<code class="font-mono">m=16, ef_c=64</code>) + GIN + tenant B-tree</td>
+              </tr>
+              <tr class="hover:bg-surfaceHi/40 transition">
+                <td class="py-4 px-5 font-semibold text-white">Score Fusion</td>
+                <td class="py-4 px-5 text-zinc-400">Single ranking, no merge</td>
+                <td class="py-4 px-5 text-zinc-200">Reciprocal Rank Fusion (<code class="font-mono text-amberA">k=60</code>) over dense + sparse</td>
+              </tr>
+              <tr class="hover:bg-surfaceHi/40 transition">
+                <td class="py-4 px-5 font-semibold text-white">Tenant Isolation</td>
+                <td class="py-4 px-5 text-roseA">Post-filter (<code class="font-mono">0.780 R@10, 2.0% zero</code>)</td>
+                <td class="py-4 px-5 text-emeraldA">Mandatory <code class="font-mono">tenant_id</code> pre-filter (<code class="font-mono">1.000 R@10, 0.0% zero</code>)</td>
+              </tr>
+              <tr class="hover:bg-surfaceHi/40 transition">
+                <td class="py-4 px-5 font-semibold text-white">Bulk Ingestion</td>
+                <td class="py-4 px-5 text-zinc-400">Text COPY (<code class="font-mono">\1130</code> escape errors)</td>
+                <td class="py-4 px-5 text-zinc-200"><code class="font-mono text-emeraldA">copy.write_row()</code> (2,534 rows/s)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="mt-6 glass-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-amberA/25">
+        <p class="text-sm text-zinc-300 leading-relaxed max-w-3xl">
+          <strong class="text-amberA">Companion Layer One Level Lower:</strong> This repository studies how an approximate nearest-neighbor index behaves <em>inside a multi-tenant database</em>. My companion C++20 <strong>Multi-Probe LSH Studio</strong> drops one layer lower to optimize the index algorithms themselves using AVX2 SIMD and OpenMP.
+        </p>
+        <a href="https://chirantan17.github.io/Multi-Probe-Locality-Sensitive-Hashing/" target="_blank" rel="noopener noreferrer"
+           class="shrink-0 px-4 py-2.5 rounded-xl bg-amberA/15 hover:bg-amberA/25 border border-amberA/40 text-amberA font-semibold text-xs transition">
+          Open MP-LSH Studio ↗
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHAPTER 08: INTERACTIVE SIMULATOR, CHARTS & RAW TELEMETRY -->
+  <section id="ch08" class="bg-band border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto space-y-12">
+      <div class="max-w-3xl">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 08 — Interactive Benchmarks</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Explore the measured 1M &amp; 100k telemetry.</h2>
+        <p class="mt-3 text-zinc-400 leading-relaxed">Every figure below is hardcoded directly from our verified 50-query × 3-bucket benchmark runs. Nothing is estimated or synthesized.</p>
+      </div>
+
+      <!-- SIMULATOR -->
+      <div class="glass-card rounded-2xl p-6 sm:p-8 space-y-6">
+        <div class="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-line">
+          <div>
+            <h3 class="text-lg font-bold text-white">Multi-Tenant Query Simulator</h3>
+            <p class="text-xs text-zinc-400 mt-1">Select a tenant selectivity bucket and strategy to replay measured performance.</p>
+          </div>
+          <div class="flex flex-wrap gap-3">
+            <label class="block text-[11px] font-mono text-zinc-500">
+              Selectivity
+              <select id="sim-bucket" class="mt-1 block bg-bg border border-line text-white rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:border-amberA"></select>
+            </label>
+            <label class="block text-[11px] font-mono text-zinc-500">
+              Strategy
+              <select id="sim-strategy" class="mt-1 block bg-bg border border-line text-white rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:border-amberA"></select>
+            </label>
+          </div>
+        </div>
+
+        <div id="sim-kpis" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+
+        <div>
+          <div class="text-xs font-mono text-zinc-500 mb-2">True Top-10 Neighbors Recovered (rounded to nearest tenth)</div>
+          <div id="sim-dots" class="flex gap-2"></div>
+          <p id="sim-why" class="mt-3 text-sm text-zinc-300 leading-relaxed"></p>
+        </div>
+
+        <pre id="sim-log" class="bg-bg border border-line rounded-xl p-4 font-mono text-xs text-emeraldA/90 h-36 overflow-y-auto scroll-thin leading-relaxed"></pre>
+      </div>
+
+      <!-- 3 CHARTS -->
+      <div class="grid gap-6">
+        <div class="glass-card rounded-2xl p-6">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <h3 class="text-base font-bold text-white">1. 1M Latency by Strategy (p50 / p95 / p99 in ms)</h3>
+              <p class="text-xs text-zinc-400">Lower is faster. Toggle the unindexed baseline (~413.72 ms on broad_tenant) to see the ~110× HNSW speedup.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <select id="c1-bucket" class="bg-bg border border-line text-white rounded-lg px-3 py-1.5 text-xs font-mono"></select>
+              <label class="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
+                <input type="checkbox" id="c1-unindexed" class="accent-roseA" />
+                Include unindexed (~413.72 ms)
+              </label>
+            </div>
+          </div>
+          <div class="h-80"><canvas id="chart-1"></canvas></div>
+        </div>
+
+        <div class="grid lg:grid-cols-2 gap-6">
+          <div class="glass-card rounded-2xl p-6">
+            <h3 class="text-base font-bold text-white mb-1">2. 1M Recall@10 vs. ef_search</h3>
+            <p class="text-xs text-zinc-400 mb-4">Pre-filtered HNSW vs. post-filter x10 and sparse GIN baselines.</p>
+            <div class="h-72"><canvas id="chart-2"></canvas></div>
+          </div>
+
+          <div class="glass-card rounded-2xl p-6">
+            <h3 class="text-base font-bold text-white mb-1">3. 100k broad_tenant: HNSW vs. IVFFlat</h3>
+            <p class="text-xs text-zinc-400 mb-4">IVFFlat (lists=316) trails HNSW by ~0.09–0.10 Recall@10 at similar p50.</p>
+            <div class="h-72"><canvas id="chart-3"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RAW TELEMETRY TABLE -->
+      <div class="glass-card rounded-2xl overflow-hidden">
+        <div class="p-5 border-b border-line flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-bold text-white">Complete Raw Telemetry Matrix (18 Measured 1M Rows)</h3>
+            <p class="text-xs text-zinc-400">Click any column header to sort.</p>
+          </div>
+          <select id="tbl-filter" class="bg-bg border border-line text-white rounded-lg px-3 py-1.5 text-xs font-mono"></select>
+        </div>
+        <div class="overflow-x-auto scroll-thin">
+          <table id="raw-table" class="w-full border-collapse text-sm"></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHAPTER 09: LIMITATIONS & FUTURE WORK -->
+  <section id="ch09" class="bg-bg border-b border-line py-24 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-12">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 09 — Limitations &amp; What Comes Next</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Honest tradeoffs we measured rather than hid.</h2>
+      </div>
+
+      <div class="grid md:grid-cols-3 gap-5 mb-10">
+        <div class="glass-card rounded-2xl p-6">
+          <span class="font-mono text-xs text-amberA">TRADEOFF 01</span>
+          <h3 class="text-base font-bold text-white mt-2">medium_5pct Tail Latency</h3>
+          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Median stays fast (3.96–9.08 ms), but p95 stretches to <strong class="text-white font-mono">58.12–108.52 ms</strong> when ~5% of rows qualify—HNSW graph traversal keeps encountering ineligible nodes it must skip.</p>
+        </div>
+        <div class="glass-card rounded-2xl p-6">
+          <span class="font-mono text-xs text-amberA">TRADEOFF 02</span>
+          <h3 class="text-base font-bold text-white mt-2">hybrid_rrf on Broad Tenants</h3>
+          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Fusing two large candidate lists costs <strong class="text-white font-mono">37.01 ms p50</strong> (63.61 ms p95) on <code class="font-mono">broad_tenant</code>, versus 3.72 ms on the tight filter, while keeping Recall@10 at 0.952.</p>
+        </div>
+        <div class="glass-card rounded-2xl p-6">
+          <span class="font-mono text-xs text-amberA">TRADEOFF 03</span>
+          <h3 class="text-base font-bold text-white mt-2">Single-Node RAM Ceiling</h3>
+          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Everything runs on one PostgreSQL instance, so maximum corpus size is bounded by vertical RAM. Multi-node sharding was outside this benchmark’s scope.</p>
+        </div>
+      </div>
+
+      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-2xl overflow-hidden">
+        <div class="bg-surface p-5">
+          <div class="font-mono text-[11px] text-skyA mb-1">NEXT STEP 01</div>
+          <div class="text-sm font-bold text-white">Tenant Partitioning</div>
+          <p class="text-xs text-zinc-400 mt-1">Partition or shard large tenants to lift the single-node RAM limit.</p>
+        </div>
+        <div class="bg-surface p-5">
+          <div class="font-mono text-[11px] text-skyA mb-1">NEXT STEP 02</div>
+          <div class="text-sm font-bold text-white">Iterative HNSW Scans</div>
+          <p class="text-xs text-zinc-400 mt-1">Continue graph traversal until enough eligible rows pass the 5% filter.</p>
+        </div>
+        <div class="bg-surface p-5">
+          <div class="font-mono text-[11px] text-skyA mb-1">NEXT STEP 03</div>
+          <div class="text-sm font-bold text-white">Cross-Encoder Rerank</div>
+          <p class="text-xs text-zinc-400 mt-1">Rescore the fused top-K with a heavier model for sharper precision.</p>
+        </div>
+        <div class="bg-surface p-5">
+          <div class="font-mono text-[11px] text-skyA mb-1">NEXT STEP 04</div>
+          <div class="text-sm font-bold text-white">Sub-16-bit Quantization</div>
+          <p class="text-xs text-zinc-400 mt-1">Test binary or scalar quantization below halfvec and re-measure recall.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHAPTER 10: CLOSING VERDICT & ARCHITECT DOSSIER -->
+  <section id="ch10" class="bg-band py-24 px-5">
+    <div class="max-w-6xl mx-auto space-y-12">
+      <div class="max-w-3xl">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 10 — Closing Verdict &amp; Dossier</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Yes—for this workload, one PostgreSQL database works.</h2>
+        <p class="mt-4 text-zinc-300 leading-relaxed">
+          Pre-filtering solved the multi-tenant recall collapse, <code class="font-mono text-emeraldA">halfvec(384)</code> cut vector storage in half, and parallel in-RAM index tuning turned a stalled build into a <strong>144.69 s</strong> run. Here is how the final system scores against the four goals we set in Chapter 03:
+        </p>
+      </div>
+
+      <div class="glass-card rounded-2xl overflow-hidden">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-line bg-surfaceHi/50 font-mono text-[11px] uppercase text-zinc-500">
+              <th class="py-3 px-5">Objective</th>
+              <th class="py-3 px-5">Status</th>
+              <th class="py-3 px-5">Measured Evidence</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-line">
+            <tr>
+              <td class="py-3.5 px-5 font-semibold text-white">1. No cross-tenant leakage</td>
+              <td class="py-3.5 px-5"><span class="px-2.5 py-0.5 rounded-full bg-emeraldA/15 text-emeraldA font-mono text-xs">Met by design</span></td>
+              <td class="py-3.5 px-5 text-zinc-400">Mandatory <code class="font-mono">tenant_id</code> pre-filter on every query path.</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-5 font-semibold text-white">2. Sub-10 ms retrieval at 1M</td>
+              <td class="py-3.5 px-5"><span class="px-2.5 py-0.5 rounded-full bg-amberA/15 text-amberA font-mono text-xs">Mostly met</span></td>
+              <td class="py-3.5 px-5 text-zinc-400">Pre-filtered dense p50 is 1.49–9.08 ms; hybrid_rrf is 3.72 / 8.29 ms (37.01 ms broad).</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-5 font-semibold text-white">3. ~50% vector memory reduction</td>
+              <td class="py-3.5 px-5"><span class="px-2.5 py-0.5 rounded-full bg-emeraldA/15 text-emeraldA font-mono text-xs">Met</span></td>
+              <td class="py-3.5 px-5 text-zinc-400">768 B vs. 1,536 B per vector; 1,116 MB HNSW index at 1M rows.</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-5 font-semibold text-white">4. Reproducible on real data</td>
+              <td class="py-3.5 px-5"><span class="px-2.5 py-0.5 rounded-full bg-emeraldA/15 text-emeraldA font-mono text-xs">Met</span></td>
+              <td class="py-3.5 px-5 text-zinc-400">Real Wikipedia + MiniLM, MIT license, CI green, pytest 6/6.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="glass-card rounded-2xl p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+        <div class="space-y-2 max-w-2xl">
+          <div class="font-mono text-xs text-amberA uppercase tracking-wider">Engineering Dossier</div>
+          <h3 class="text-2xl font-bold text-white">Chirantan Ghosh</h3>
+          <p class="text-sm text-zinc-400">M.Tech in Computer Science • BITS Pilani, Hyderabad Campus. Independent, clean-room R&amp;D across retrieval systems—from C++20 SIMD indexes up to multi-tenant PostgreSQL serving.</p>
+        </div>
+        <div class="flex flex-wrap gap-2.5 text-xs font-semibold">
+          <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 rounded-xl bg-white text-bg hover:bg-zinc-200 transition">GitHub Repo ↗</a>
+          <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval/blob/main/docs/architecture.md" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 rounded-xl bg-surface border border-line hover:border-amberA text-white transition">architecture.md</a>
+          <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval/blob/main/docs/benchmark_report.md" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 rounded-xl bg-surface border border-line hover:border-amberA text-white transition">benchmark_report.md</a>
+          <a href="https://www.linkedin.com/in/chirantan-ghosh-01625a242/" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 rounded-xl bg-surface border border-line hover:border-skyA text-skyA transition">LinkedIn ↗</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="border-t border-line bg-bg py-8 px-5 text-center font-mono text-xs text-zinc-500">
+    HybridPGV • MIT License • github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval
   </footer>
 
   <script>
-    const LAYERS = [
-      {
-        badge: 'Layer 01 Inspector • Offline Ingestion',
-        title: 'Binary-Safe copy.write_row() & RTX 3070 FP16',
-        desc: 'Raw text COPY failed on UTF-8 octal escape sequences (\\1130 in Wikipedia prose). Switching to psycopg v3 copy.write_row() loaded all 1,000,000 rows in 394.69s (~2,534 rows/sec). Encoding with all-MiniLM-L6-v2 under CUDA 12.6 + FP16 achieved ~1,501 chunks/sec (667.1s total).',
-        code: `with cur.copy("COPY document_chunks_1m FROM STDIN") as copy:\n    for row in batch:\n        copy.write_row(row)  # safe UTF-8 escaping`
-      },
-      {
-        badge: 'Layer 02 Inspector • Online Serving',
-        title: 'Parallel Dense HNSW + Sparse GIN via RRF (k=60)',
-        desc: 'Each request applies a mandatory tenant_id B-tree pre-filter before running halfvec_cosine_ops HNSW search (1,116 MB index) and tsvector GIN search in parallel. RRF combines both ranked lists without brittle score calibration.',
-        code: `SET LOCAL hnsw.ef_search = 200;\nSELECT id, 1.0 / (60 + r_dense) + 1.0 / (60 + r_sparse) AS rrf\nFROM dense_cte FULL OUTER JOIN sparse_cte USING (id)\nORDER BY rrf DESC LIMIT 10;`
-      },
-      {
-        badge: 'Layer 03 Inspector • Downstream RAG',
-        title: 'Zero Cross-Tenant Leaks & Companion C++20 Layer',
-        desc: 'Ranked, tenant-scoped context chunks feed directly into downstream LLM generation with 0.0% zero-result rate under strict pre-filtering. For custom index-level research one layer lower, see the companion C++20 Multi-Probe LSH studio.',
-        code: `// Companion lower-level engine (MP-LSH):\n// C++20 + 256-bit AVX2 SIMD + OpenMP\n// Cuts index RAM by 81.5% on SIFT10K/100K`
-      }
+    const $ = id => document.getElementById(id);
+
+    // Reading progress bar
+    window.addEventListener('scroll', () => {
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      $('read-progress').style.width = h > 0 ? `${(window.scrollY / h) * 100}%` : '0%';
+    });
+
+    // Workflow tabs
+    document.querySelectorAll('.wf-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.wf-tab').forEach(b => {
+          b.className = 'wf-tab px-4 py-2 rounded-xl text-xs font-mono font-semibold border border-line bg-surface text-zinc-400 hover:text-white transition cursor-pointer';
+        });
+        btn.className = 'wf-tab px-4 py-2 rounded-xl text-xs font-mono font-semibold border border-amberA bg-amberA/10 text-white transition cursor-pointer';
+        document.querySelectorAll('.wf-panel').forEach(p => p.classList.add('hidden'));
+        $(btn.dataset.tab).classList.remove('hidden');
+      });
+    });
+
+    // Byte layout cells
+    $('bytes-32').innerHTML = Array(32).fill('<div class="flex-1 bg-roseA/80 rounded-[2px]"></div>').join('');
+    $('bytes-16').innerHTML = Array(16).fill('<div class="flex-1 bg-emeraldA/85 rounded-[2px]"></div>').join('');
+
+    // Architecture SVG diagram
+    const NODES = [
+      { id: 'src', x: 20, y: 65, w: 175, h: 62, t: 'wikimedia/wikipedia', s: '20231101.en • stream', p: 'English Wikipedia articles streamed without pre-downloading the entire dump.', c: 'load_dataset("wikimedia/wikipedia", "20231101.en", streaming=True)', m: '1,000,000 chunks across 50 institutional tenants' },
+      { id: 'chk', x: 230, y: 65, w: 175, h: 62, t: 'Chunker', s: '~180w • 30w overlap', p: 'Slices long articles into passages with overlap so boundary sentences retain context.', c: 'stride = 180 - 30  # 150-word step\nchunks = [w[i:i+180] for i in range(0, len(w), stride)]', m: '~180-word overlapping chunks' },
+      { id: 'gpu', x: 440, y: 65, w: 185, h: 62, t: 'RTX 3070 FP16', s: 'MiniLM • 1,501 ch/s', p: 'Encodes each passage into a 384-D L2-normalized embedding on GPU.', c: 'model = SentenceTransformer("all-MiniLM-L6-v2", device="cuda").half()\nvecs = model.encode(batch, batch_size=512, normalize_embeddings=True)', m: '667.1 s for 1M chunks (1,501.0 ch/s)' },
+      { id: 'cp', x: 660, y: 65, w: 185, h: 62, t: 'psycopg v3 COPY', s: 'write_row() • 2,534 r/s', p: 'Streams typed rows directly to PostgreSQL, avoiding the \\1130 UTF-8 octal escape bug.', c: 'with cur.copy("COPY document_chunks_1m (...) FROM STDIN") as cp:\n    for row in batch:\n        cp.write_row(row)', m: '394.69 s for 1M rows (2,534 rows/s)' },
+      { id: 'pg', x: 880, y: 65, w: 185, h: 62, t: 'PostgreSQL 16.16', s: 'document_chunks_1m', p: 'Single transactional store holding text, metadata, vectors, HNSW, GIN, and B-trees.', c: 'CREATE INDEX ON document_chunks_1m\n  USING hnsw (embedding halfvec_cosine_ops)\n  WITH (m = 16, ef_construction = 64);', m: '144.69 s build • 1,116 MB index • 4,764 MB total' },
+
+      { id: 'cl', x: 20, y: 270, w: 165, h: 62, t: 'Client Query', s: 'POST /v1/search/hybrid', p: 'Submits a natural-language question scoped to an authenticated tenant.', c: 'POST /v1/search/hybrid\n{"q": "...", "tenant_id": 17}', m: 'End-to-end latency dominated by serving branches' },
+      { id: 'api', x: 215, y: 270, w: 175, h: 62, t: 'FastAPI + asyncpg', s: 'connection pool', p: 'Embeds the query and dispatches SQL on pooled async connections.', c: 'async with pool.acquire() as con:\n    rows = await con.fetch(HYBRID_SQL, qvec, tid, qtext)', m: 'Pooled connection reuse' },
+      { id: 'pre', x: 420, y: 270, w: 180, h: 62, t: 'tenant_id Pre-Filter', s: 'mandatory B-tree', gate: true, p: 'Runs BEFORE ranking so only rows this tenant is permitted to see are searched.', c: 'WHERE tenant_id = $2', m: 'high_0.5pct ef100: 1.52 ms p50 · 1.000 R@10 · 0.0% zero' },
+      { id: 'den', x: 640, y: 218, w: 185, h: 58, t: 'Dense · HNSW', s: 'halfvec_cosine_ops', p: 'Finds semantically similar chunks in 16-bit vector space.', c: 'ORDER BY embedding <=> $1::halfvec\nLIMIT 50', m: 'broad_tenant ef100: 5.08 ms p50 · 0.950 R@10' },
+      { id: 'spa', x: 640, y: 324, w: 185, h: 58, t: 'Sparse · GIN', s: 'tsvector keyword', p: 'Finds exact lexical matches, preserving policy codes, acronyms, and names.', c: 'WHERE tsv @@ plainto_tsquery($3)\nORDER BY ts_rank(tsv, plainto_tsquery($3)) DESC LIMIT 50', m: '2.22–2.35 ms p50 • 0.110 R@10 alone' },
+      { id: 'rrf', x: 860, y: 270, w: 165, h: 62, t: 'RRF Fusion', s: 'k = 60', p: 'Merges dense and sparse ranks with 1/(60 + rank) without brittle score calibration.', c: 'score(d) = sum(1.0 / (60 + rank_i(d)))', m: '3.72 / 8.29 / 37.01 ms p50 (high / med / broad)' },
+      { id: 'top', x: 1055, y: 270, w: 125, h: 62, t: 'Top-10', s: 'LLM context', p: 'Returns ten permission-safe chunks for display or RAG prompting.', c: 'LIMIT 10', m: 'hybrid_rrf R@10: 1.000 / 1.000 / 0.952' }
     ];
 
-    function selectLayer(idx) {
-      [0, 1, 2].forEach(i => document.getElementById(`layer-card-${i}`).classList.toggle('active', i === idx));
-      const l = LAYERS[idx];
-      document.getElementById('insp-badge').innerText = l.badge;
-      document.getElementById('insp-title').innerText = l.title;
-      document.getElementById('insp-desc').innerText = l.desc;
-      document.getElementById('insp-code').innerText = l.code;
-    }
+    const ARROWS = [
+      [195,96,230,96],[405,96,440,96],[625,96,660,96],[845,96,880,96],
+      [185,301,215,301],[390,301,420,301],[600,301,640,247],[600,301,640,353],
+      [825,247,860,295],[825,353,860,307],[1025,301,1055,301]
+    ];
 
-    const SIM_DATA = {
+    let svgHtml = `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#71717a"/></marker></defs>
+      <text x="20" y="34" fill="#f59e0b" font-family="JetBrains Mono" font-size="11" font-weight="600">OFFLINE DATA PLANE</text>
+      <line x1="20" y1="168" x2="1180" y2="168" stroke="#2c2c3a" stroke-dasharray="6 6"/>
+      <text x="1180" y="160" text-anchor="end" fill="#71717a" font-family="JetBrains Mono" font-size="10">storage boundary</text>
+      <path d="M972 127V202" stroke="#52525b" stroke-dasharray="4 4" fill="none"/>
+      <text x="982" y="190" fill="#71717a" font-family="JetBrains Mono" font-size="10">vectors + text + metadata</text>
+      <text x="20" y="210" fill="#10b981" font-family="JetBrains Mono" font-size="11" font-weight="600">ONLINE SERVING PLANE</text>`;
+
+    ARROWS.forEach(([x1,y1,x2,y2]) => {
+      svgHtml += `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#52525b" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>`;
+    });
+
+    NODES.forEach((n, i) => {
+      svgHtml += `<g class="svg-node${n.gate ? ' gate' : ''}" data-i="${i}" tabindex="0">
+        <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10"/>
+        <text x="${n.x + 12}" y="${n.y + n.h/2 - 4}" fill="#fafafa" font-family="Inter" font-size="12.5" font-weight="600">${n.t}</text>
+        <text x="${n.x + 12}" y="${n.y + n.h/2 + 14}" fill="#8b8b96" font-family="JetBrains Mono" font-size="10">${n.s}</text>
+      </g>`;
+    });
+    $('arch-svg').innerHTML = svgHtml;
+
+    function showNode(idx) {
+      const n = NODES[idx];
+      document.querySelectorAll('.svg-node').forEach((g, j) => g.classList.toggle('active', j === idx));
+      $('arch-inspector').innerHTML = `
+        <div class="grid lg:grid-cols-12 gap-5 items-center">
+          <div class="lg:col-span-7 space-y-2">
+            <div class="font-mono text-xs text-amberA uppercase">Selected Stage • ${n.s}</div>
+            <h3 class="text-lg font-bold text-white">${n.t}</h3>
+            <p class="text-sm text-zinc-300 leading-relaxed">${n.p}</p>
+            <div class="font-mono text-xs text-emeraldA pt-1">Measured: ${n.m}</div>
+          </div>
+          <pre class="lg:col-span-5 bg-bg border border-line rounded-xl p-4 font-mono text-xs text-zinc-300 overflow-x-auto leading-relaxed">${n.c.replace(/</g, '&lt;')}</pre>
+        </div>`;
+    }
+    $('arch-svg').addEventListener('click', e => {
+      const g = e.target.closest('.svg-node');
+      if (g) showNode(+g.dataset.i);
+    });
+    showNode(7);
+
+    // Verified 1M dataset: [p50, p95, p99, R@10, zero%]
+    const DATA = {
       'high_0.5pct': {
-        title: 'Tight Multi-Tenant Audit (high_0.5pct selectivity)',
-        dense_pre_ef100: { p50: '1.52 ms', r10: '1.000', zero: '0.0%', tone: 'emerald', msg: '<strong class="text-emerald-400">Strict Pre-Filter Win:</strong> Searches only the exact tenant scope first—hitting <strong class="font-mono text-white">1.000 R@10</strong> in <strong class="font-mono text-white">1.52 ms</strong> with <strong class="font-mono text-white">0.0%</strong> empty responses.' },
-        dense_pre_ef200: { p50: '1.49 ms', r10: '1.000', zero: '0.0%', tone: 'emerald', msg: '<strong class="text-emerald-400">Peak Recall at Sub-2ms:</strong> Wide HNSW search queue delivers <strong class="font-mono text-white">1.000 R@10</strong> in <strong class="font-mono text-white">1.49 ms</strong> with <strong class="font-mono text-white">0.0%</strong> zero-result rate.' },
-        dense_post_x10:  { p50: '12.32 ms', r10: '0.780', zero: '2.0%', tone: 'red', msg: '<strong class="text-re-red">Post-Filter Collapse:</strong> Global top-K discards valid tenant chunks—Recall@10 drops to <strong class="font-mono text-white">0.780</strong>, latency jumps to <strong class="font-mono text-white">12.32 ms</strong>, and <strong class="font-mono text-white">2.0%</strong> return empty.' },
-        hybrid_rrf:      { p50: '3.72 ms', r10: '1.000', zero: '0.0%', tone: 'gold', msg: '<strong class="text-gold-400">Best of Both Worlds:</strong> Combines semantic HNSW + exact lexical GIN via RRF (k=60), maintaining <strong class="font-mono text-white">1.000 R@10</strong> at <strong class="font-mono text-white">3.72 ms</strong>.' }
+        dense_pre_ef40:  [2.79, 3.23, 3.60, 1.000, 0.0],
+        dense_pre_ef100: [1.52, 1.97, 1.98, 1.000, 0.0],
+        dense_pre_ef200: [1.49, 1.83, 2.07, 1.000, 0.0],
+        dense_post_x10:  [12.32, 19.18, 22.17, 0.780, 2.0],
+        sparse_gin:      [2.34, 6.40, 9.77, 0.110, 4.0],
+        hybrid_rrf:      [3.72, 8.40, 10.38, 1.000, 0.0]
+      },
+      'medium_5pct': {
+        dense_pre_ef40:  [3.96, 108.52, 170.18, 0.914, 0.0],
+        dense_pre_ef100: [5.62, 70.13, 86.32, 0.944, 0.0],
+        dense_pre_ef200: [9.08, 58.12, 60.33, 0.964, 0.0],
+        dense_post_x10:  [4.02, 5.49, 6.33, 0.776, 0.0],
+        sparse_gin:      [2.22, 6.17, 8.20, 0.110, 4.0],
+        hybrid_rrf:      [8.29, 12.15, 14.77, 1.000, 0.0]
       },
       'broad_tenant': {
-        title: 'Broad Semantic Concept (broad_tenant selectivity)',
-        dense_pre_ef100: { p50: '5.08 ms', r10: '0.950', zero: '0.0%', tone: 'emerald', msg: '<strong class="text-emerald-400">Production Sweet Spot:</strong> Delivers <strong class="font-mono text-white">0.950 R@10</strong> at <strong class="font-mono text-white">5.08 ms</strong> p50 across 1M halfvec(384) chunks.' },
-        dense_pre_ef200: { p50: '6.08 ms', r10: '0.976', zero: '0.0%', tone: 'emerald', msg: '<strong class="text-emerald-400">Peak 1M Recall:</strong> Adds just 1 ms over ef=100 to hit <strong class="font-mono text-white">0.976 R@10</strong> at <strong class="font-mono text-white">6.08 ms</strong> p50.' },
-        dense_post_x10:  { p50: '3.77 ms', r10: '0.836', zero: '0.0%', tone: 'red', msg: '<strong class="text-re-red">Fast but Inaccurate:</strong> Down from ~413.72 ms unindexed to <strong class="font-mono text-white">3.77 ms</strong>, yet misses 16.4% of true top-10 neighbors (<strong class="font-mono text-white">0.836 R@10</strong>).' },
-        hybrid_rrf:      { p50: '37.01 ms', r10: '0.952', zero: '0.0%', tone: 'gold', msg: '<strong class="text-gold-400">High-Recall Hybrid Fusion:</strong> Fuses dense HNSW + sparse GIN rankings to reach <strong class="font-mono text-white">0.952 R@10</strong> with zero empty responses.' }
+        dense_pre_ef40:  [4.19, 31.50, 49.94, 0.908, 0.0],
+        dense_pre_ef100: [5.08, 14.82, 26.95, 0.950, 0.0],
+        dense_pre_ef200: [6.08, 12.06, 17.72, 0.976, 0.0],
+        dense_post_x10:  [3.77, 5.18, 10.00, 0.836, 0.0],
+        sparse_gin:      [2.35, 7.92, 10.78, 0.110, 4.0],
+        hybrid_rrf:      [37.01, 63.61, 80.55, 0.952, 0.0]
       }
     };
+    const BUCKETS = Object.keys(DATA);
+    const STRATS = Object.keys(DATA.broad_tenant);
+    const fill = (el, arr) => { el.innerHTML = arr.map(v => `<option value="${v}">${v}</option>`).join(''); };
 
-    let curBucket = 'high_0.5pct';
-    let curStrategy = 'dense_pre_ef100';
+    // Simulator
+    fill($('sim-bucket'), BUCKETS);
+    fill($('sim-strategy'), STRATS);
+    $('sim-bucket').value = 'high_0.5pct';
+    $('sim-strategy').value = 'dense_pre_ef100';
 
-    function logSim(msg) {
-      const log = document.getElementById('simLog');
-      const div = document.createElement('div');
-      div.innerText = '> ' + msg;
-      log.appendChild(div);
-      log.scrollTop = log.scrollHeight;
-    }
-
-    function updateSimUI() {
-      const d = SIM_DATA[curBucket][curStrategy];
-      document.getElementById('sim-scenario-title').innerText = SIM_DATA[curBucket].title;
-      document.getElementById('sim-p50').innerText = d.p50;
-      document.getElementById('sim-r10').innerText = d.r10;
-      document.getElementById('sim-zero').innerText = d.zero;
-
-      const box = document.getElementById('sim-explain');
-      box.innerHTML = d.msg;
-      box.className = d.tone === 'red'
-        ? 'bg-charcoal border-l-4 border-re-red border border-titanium rounded-xl p-4 text-xs sm:text-sm text-zinc-300 leading-relaxed'
-        : d.tone === 'gold'
-          ? 'bg-charcoal border-l-4 border-gold-400 border border-titanium rounded-xl p-4 text-xs sm:text-sm text-zinc-300 leading-relaxed'
-          : 'bg-charcoal border-l-4 border-emerald-500 border border-titanium rounded-xl p-4 text-xs sm:text-sm text-zinc-300 leading-relaxed';
-
-      document.getElementById('sim-r10').className = d.tone === 'red'
-        ? 'text-2xl font-black text-re-red mt-1'
-        : 'text-2xl font-black text-emerald-400 mt-1';
-
-      logSim(`[${curBucket}] ${curStrategy} -> p50=${d.p50}, R@10=${d.r10}, zero=${d.zero}`);
-    }
-
-    function setSimBucket(b) {
-      curBucket = b;
-      document.getElementById('sim-b-high').className = b === 'high_0.5pct'
-        ? 'flex-1 py-2.5 rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider bg-re-red text-white border border-re-red transition cursor-pointer'
-        : 'flex-1 py-2.5 rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider bg-obsidian text-zinc-400 border border-titanium hover:text-white transition cursor-pointer';
-      document.getElementById('sim-b-broad').className = b === 'broad_tenant'
-        ? 'flex-1 py-2.5 rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider bg-re-red text-white border border-re-red transition cursor-pointer'
-        : 'flex-1 py-2.5 rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider bg-obsidian text-zinc-400 border border-titanium hover:text-white transition cursor-pointer';
-      updateSimUI();
-    }
-
-    function setSimStrategy(s) {
-      curStrategy = s;
-      const map = { dense_pre_ef100: 'sim-s-pre', dense_pre_ef200: 'sim-s-pre200', dense_post_x10: 'sim-s-post', hybrid_rrf: 'sim-s-rrf' };
-      Object.entries(map).forEach(([k, id]) => {
-        document.getElementById(id).className = k === s
-          ? 'w-full text-left p-4 rounded-xl border border-gold-500/50 bg-titanium transition cursor-pointer'
-          : 'w-full text-left p-4 rounded-xl border border-titanium bg-obsidian hover:bg-titanium transition cursor-pointer';
-      });
-      updateSimUI();
-    }
-
-    let showUnindexed = false;
-    let latencyChart = null;
-
-    function buildLatencyChart() {
-      const labels = ['pre_ef40', 'pre_ef100', 'pre_ef200', 'post_x10', 'sparse_gin', 'hybrid_rrf'];
-      const broad = [4.19, 5.08, 6.08, 3.77, 2.35, 37.01];
-      const tight = [2.79, 1.52, 1.49, 12.32, 2.34, 3.72];
-      if (showUnindexed) {
-        labels.push('unindexed_1m');
-        broad.push(413.72);
-        tight.push(393.0);
+    function simWhy(b, s) {
+      if (s.startsWith('dense_pre')) {
+        if (b === 'high_0.5pct') return 'Strict pre-filtering keeps only ~0.5% eligible rows in scope, delivering perfect 1.000 R@10 with zero empty results.';
+        if (b === 'medium_5pct') return 'At 5% selectivity, HNSW encounters ineligible rows during traversal—median stays fast while p95 widens; higher ef_search tightens the tail.';
+        return 'Most rows qualify, so HNSW shines: raising ef_search from 40 to 200 lifts Recall@10 from 0.908 to 0.976.';
       }
+      if (s === 'dense_post_x10') return 'Global top-K followed by tenant filtering discards valid tenant matches—recall drops and tight filters return empty results.';
+      if (s === 'sparse_gin') return 'Keyword-only matching cannot bridge synonyms or paraphrases, recovering just 0.110 of true dense neighbors with 4.0% zero results.';
+      return b === 'broad_tenant'
+        ? 'Merging two large candidate sets lifts cost to 37.01 ms p50, while holding strong 0.952 Recall@10 and 0.0% zero results.'
+        : 'Dense and sparse rankings agree cleanly under tighter filters, delivering 1.000 R@10 with 0.0% empty results.';
+    }
 
-      const ctx = document.getElementById('chart-latency').getContext('2d');
-      if (latencyChart) latencyChart.destroy();
-      latencyChart = new Chart(ctx, {
+    function runSim() {
+      const b = $('sim-bucket').value, s = $('sim-strategy').value;
+      const [p50, p95, p99, r, z] = DATA[b][s];
+      const matched = Math.round(r * 10);
+      const rCol = r >= 0.95 ? 'text-emeraldA' : r >= 0.8 ? 'text-amberA' : 'text-roseA';
+
+      $('sim-kpis').innerHTML = [
+        ['p50', `${p50.toFixed(2)} ms`, 'text-white'],
+        ['p95', `${p95.toFixed(2)} ms`, 'text-zinc-200'],
+        ['p99', `${p99.toFixed(2)} ms`, 'text-zinc-200'],
+        ['Recall@10', r.toFixed(3), rCol],
+        ['Zero-Result', `${z.toFixed(1)}%`, z > 0 ? 'text-roseA' : 'text-emeraldA']
+      ].map(([k, v, cls]) => `<div class="bg-bg border border-line rounded-xl p-3.5"><div class="text-[11px] font-mono text-zinc-500">${k}</div><div class="text-xl font-bold font-mono tabular mt-1 ${cls}">${v}</div></div>`).join('');
+
+      $('sim-dots').innerHTML = Array.from({ length: 10 }, (_, i) =>
+        `<div class="flex-1 max-w-[36px] h-8 rounded-lg ${i < matched ? 'bg-emeraldA' : 'bg-roseA/80'}"></div>`
+      ).join('');
+      $('sim-why').textContent = `${matched}/10 true neighbors found. ${simWhy(b, s)}`;
+
+      const ef = (s.match(/ef(\d+)/) || [0, 'n/a'])[1];
+      $('sim-log').textContent =
+        `$ bench --table document_chunks_1m --bucket ${b} --strategy ${s} --queries 50\n` +
+        `connected: postgresql://postgres@localhost:5433/hybrid_retrieval\n` +
+        `${ef === 'n/a' ? '-- ef_search not used for this strategy' : `SET hnsw.ef_search = ${ef};`}\n` +
+        `results: p50=${p50.toFixed(2)}ms  p95=${p95.toFixed(2)}ms  p99=${p99.toFixed(2)}ms\n` +
+        `quality: recall@10=${r.toFixed(3)}  zero_result_rate=${z.toFixed(1)}%`;
+    }
+    $('sim-bucket').onchange = $('sim-strategy').onchange = runSim;
+    runSim();
+
+    // Charts
+    Chart.defaults.color = '#8b8b96';
+    Chart.defaults.borderColor = '#23232f';
+    Chart.defaults.font.family = 'Inter, sans-serif';
+
+    fill($('c1-bucket'), BUCKETS);
+    $('c1-bucket').value = 'broad_tenant';
+    let c1Chart = null;
+    function drawC1() {
+      const b = $('c1-bucket').value;
+      const showU = $('c1-unindexed').checked && b === 'broad_tenant';
+      const labels = STRATS.slice();
+      if (showU) labels.push('post_x10 (unindexed)');
+      const col = i => STRATS.map(s => DATA[b][s][i]).concat(showU ? [i === 0 ? 413.72 : null] : []);
+      if (c1Chart) c1Chart.destroy();
+      c1Chart = new Chart($('chart-1'), {
         type: 'bar',
         data: {
           labels,
           datasets: [
-            { label: 'broad_tenant (p50 ms)', data: broad, backgroundColor: '#f59e0b', borderRadius: 4 },
-            { label: 'high_0.5pct (p50 ms)', data: tight, backgroundColor: '#d91b24', borderRadius: 4 }
+            { label: 'p50 (ms)', data: col(0), backgroundColor: '#10b981', borderRadius: 4 },
+            { label: 'p95 (ms)', data: col(1), backgroundColor: '#f59e0b', borderRadius: 4 },
+            { label: 'p99 (ms)', data: col(2), backgroundColor: '#f43f5e', borderRadius: 4 }
           ]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { labels: { color: '#e4e4e7', font: { size: 10 } } } },
-          scales: {
-            x: { ticks: { color: '#71717a', font: { size: 10 } }, grid: { color: '#15151c' } },
-            y: { ticks: { color: '#71717a', font: { size: 10 } }, grid: { color: '#15151c' } }
-          }
-        }
+        options: { responsive: true, maintainAspectRatio: false }
       });
     }
+    $('c1-bucket').onchange = $('c1-unindexed').onchange = drawC1;
+    drawC1();
 
-    function toggleUnindexed() {
-      showUnindexed = !showUnindexed;
-      document.getElementById('btn-unindexed').innerText = showUnindexed ? 'Hide Unindexed (~413.72 ms)' : 'Show Unindexed (~413.72 ms)';
-      buildLatencyChart();
-    }
-
-    function buildRecallChart() {
-      const ctx = document.getElementById('chart-recall').getContext('2d');
-      new Chart(ctx, {
-        type: 'line',
-        data: {
-          labels: ['ef_search = 40', 'ef_search = 100', 'ef_search = 200'],
-          datasets: [
-            { label: 'HNSW Pre-Filter (1M halfvec)', data: [0.908, 0.950, 0.976], borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.14)', fill: true, tension: 0.25, borderWidth: 3 },
-            { label: 'Post-Filter x10 (broad)', data: [0.836, 0.836, 0.836], borderColor: '#d91b24', borderDash: [6, 4], tension: 0, borderWidth: 2 },
-            { label: 'Sparse GIN (broad)', data: [0.110, 0.110, 0.110], borderColor: '#71717a', borderDash: [4, 4], tension: 0, borderWidth: 2 }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { labels: { color: '#e4e4e7', font: { size: 10 } } } },
-          scales: {
-            x: { ticks: { color: '#71717a', font: { size: 10 } }, grid: { color: '#15151c' } },
-            y: { min: 0, max: 1.05, ticks: { color: '#71717a', font: { size: 10 } }, grid: { color: '#15151c' } }
-          }
-        }
-      });
-    }
-
-    window.addEventListener('DOMContentLoaded', () => {
-      updateSimUI();
-      buildLatencyChart();
-      buildRecallChart();
+    new Chart($('chart-2'), {
+      type: 'line',
+      data: {
+        labels: ['ef_search 40', 'ef_search 100', 'ef_search 200'],
+        datasets: [
+          { label: 'high_0.5pct', data: [1.000, 1.000, 1.000], borderColor: '#10b981', tension: 0.2 },
+          { label: 'medium_5pct', data: [0.914, 0.944, 0.964], borderColor: '#f59e0b', tension: 0.2 },
+          { label: 'broad_tenant', data: [0.908, 0.950, 0.976], borderColor: '#38bdf8', tension: 0.2 },
+          { label: 'post_x10 (broad)', data: [0.836, 0.836, 0.836], borderColor: '#f43f5e', borderDash: [6, 4], pointRadius: 0 },
+          { label: 'sparse_gin', data: [0.110, 0.110, 0.110], borderColor: '#71717a', borderDash: [3, 4], pointRadius: 0 }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 1.05 } } }
     });
+
+    new Chart($('chart-3'), {
+      type: 'bar',
+      data: {
+        labels: ['HNSW ef40 (2.35 ms)', 'HNSW ef100 (3.06 ms)', 'HNSW ef200 (4.74 ms)', 'IVFFlat ef100 (3.40 ms)'],
+        datasets: [{
+          label: 'Recall@10',
+          data: [0.962, 0.964, 0.974, 0.872],
+          backgroundColor: ['#f59e0b', '#f59e0b', '#f59e0b', '#52525b'],
+          borderRadius: 6
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { min: 0, max: 1 } } }
+    });
+
+    // Sortable & filterable 18-row table
+    const ROWS = [];
+    BUCKETS.forEach(b => STRATS.forEach(s => ROWS.push([b, s, ...DATA[b][s]])));
+    let sortKey = null, sortDir = 1;
+    fill($('tbl-filter'), ['all buckets', ...BUCKETS]);
+
+    function drawTable() {
+      const f = $('tbl-filter').value;
+      let list = ROWS.filter(r => f === 'all buckets' || r[0] === f);
+      if (sortKey !== null) list = list.slice().sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : -1) * sortDir);
+      const heads = ['Bucket', 'Strategy', 'p50 ms', 'p95 ms', 'p99 ms', 'Recall@10', 'Zero %'];
+      $('raw-table').innerHTML =
+        `<thead><tr class="border-b border-line bg-surfaceHi/50 font-mono text-[11px] uppercase text-zinc-500">` +
+        heads.map((h, i) => `<th data-k="${i}" class="py-3 px-4 cursor-pointer select-none ${i < 2 ? 'text-left' : 'text-right'}">${h}${sortKey === i ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') +
+        `</tr></thead><tbody class="divide-y divide-line font-mono text-xs tabular">` +
+        list.map(r => {
+          const pill = r[5] >= 0.95 ? 'bg-emeraldA/15 text-emeraldA' : r[5] >= 0.8 ? 'bg-amberA/15 text-amberA' : 'bg-roseA/15 text-roseA';
+          return `<tr class="hover:bg-surfaceHi/40 transition">
+            <td class="py-3 px-4 text-zinc-400">${r[0]}</td>
+            <td class="py-3 px-4 text-white font-semibold">${r[1]}</td>
+            <td class="py-3 px-4 text-right">${r[2].toFixed(2)}</td>
+            <td class="py-3 px-4 text-right">${r[3].toFixed(2)}</td>
+            <td class="py-3 px-4 text-right">${r[4].toFixed(2)}</td>
+            <td class="py-3 px-4 text-right"><span class="px-2 py-0.5 rounded-full ${pill}">${r[5].toFixed(3)}</span></td>
+            <td class="py-3 px-4 text-right ${r[6] > 0 ? 'text-roseA font-semibold' : 'text-zinc-400'}">${r[6].toFixed(1)}%</td>
+          </tr>`;
+        }).join('') + `</tbody>`;
+    }
+    $('raw-table').addEventListener('click', e => {
+      const k = e.target.dataset.k;
+      if (k == null) return;
+      sortDir = sortKey === +k ? -sortDir : 1;
+      sortKey = +k;
+      drawTable();
+    });
+    $('tbl-filter').onchange = drawTable;
+    drawTable();
   </script>
 </body>
 </html>
