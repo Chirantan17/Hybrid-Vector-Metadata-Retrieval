@@ -268,6 +268,37 @@
     </div>
   </section>
 
+  <!-- REAL-WORLD SCENARIOS: WHAT THIS ACTUALLY SOLVES -->
+  <section id="ch02b" class="bg-bg border-b border-line py-20 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-10">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Real-World Context — What This Actually Solves</p>
+        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">Where hybrid multi-tenant search matters in everyday life.</h2>
+        <p class="mt-3 text-sm text-zinc-400 leading-relaxed">This is not just a synthetic database exercise. The exact same problem—finding answers by <em>meaning</em> while strictly enforcing <em>who is allowed to see what</em>—shows up across almost every modern organization.</p>
+      </div>
+      <div class="grid md:grid-cols-3 gap-5">
+        <div class="glass-card rounded-2xl p-6 space-y-3">
+          <div class="w-9 h-9 rounded-lg bg-amberA/15 text-amberA flex items-center justify-center"><i class="fa-solid fa-graduation-cap"></i></div>
+          <h3 class="text-base font-bold text-white">University &amp; Research Portals</h3>
+          <p class="text-sm text-zinc-400 leading-relaxed">50 departments share one document portal. A student searching for <em>"exam deferral rules"</em> needs the exact policy even if it is titled <em>"academic petition procedure"</em>—without ever seeing another department's restricted files.</p>
+          <div class="tech-only pt-2 border-t border-line font-mono text-[11px] text-amberA">Filter: tenant_id + department + academic_year</div>
+        </div>
+        <div class="glass-card rounded-2xl p-6 space-y-3">
+          <div class="w-9 h-9 rounded-lg bg-emeraldA/15 text-emeraldA flex items-center justify-center"><i class="fa-solid fa-file-shield"></i></div>
+          <h3 class="text-base font-bold text-white">Enterprise Legal &amp; Compliance</h3>
+          <p class="text-sm text-zinc-400 leading-relaxed">Teams search by both concept (<em>"early termination penalty"</em>) and exact clause codes (<em>"Clause 14.2(b)"</em>). Keyword-only search misses meaning; meaning-only search can miss exact codes.</p>
+          <div class="tech-only pt-2 border-t border-line font-mono text-[11px] text-emeraldA">Hybrid RRF (k=60): dense HNSW + sparse GIN</div>
+        </div>
+        <div class="glass-card rounded-2xl p-6 space-y-3">
+          <div class="w-9 h-9 rounded-lg bg-skyA/15 text-skyA flex items-center justify-center"><i class="fa-solid fa-hospital"></i></div>
+          <h3 class="text-base font-bold text-white">Healthcare &amp; Internal Knowledge</h3>
+          <p class="text-sm text-zinc-400 leading-relaxed">Running a second database just for AI search means sensitive records live in two places—creating sync bugs, extra cost, and twice the surface area to audit and secure.</p>
+          <div class="tech-only pt-2 border-t border-line font-mono text-[11px] text-skyA">Single ACID store: PostgreSQL 16 + pgvector</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- CHAPTER 03: OBJECTIVES -->
   <section id="ch03" class="bg-bg border-b border-line py-24 px-5">
     <div class="max-w-6xl mx-auto">
@@ -314,6 +345,49 @@
             <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Use real Wikipedia prose and a real neural encoder—not random Gaussian toy vectors—with reproducible Docker setup, raw CSV/JSON artifacts, and passing CI.</p>
           </div>
           <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-zinc-300">Target: Public MIT + pytest 6/6</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CORE CONCEPTS DECODED (SIMPLE + ENGINEERING) -->
+  <section id="ch03b" class="bg-bg border-b border-line py-20 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-10">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Plain-English Decoder</p>
+        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">Every technical term in this project, explained simply.</h2>
+        <p class="mt-3 text-sm text-zinc-400 leading-relaxed">Use the <strong class="text-white">Simple / Engineering</strong> toggle in the top bar anytime to hide or reveal the low-level implementation details.</p>
+      </div>
+      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="font-mono text-xs text-amberA font-semibold">EMBEDDINGS</div>
+          <p class="text-sm text-zinc-300">Turning a paragraph into a list of numbers that captures its <em>meaning</em>, so similar ideas sit close together.</p>
+          <p class="tech-only text-xs text-zinc-400 font-mono pt-2 border-t border-line">all-MiniLM-L6-v2, 384-D L2-normalized floats (halfvec in 1M tier).</p>
+        </div>
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="font-mono text-xs text-amberA font-semibold">CHUNKING</div>
+          <p class="text-sm text-zinc-300">Cutting long articles into short, readable cards with slight overlap so sentences on a border don't lose context.</p>
+          <p class="tech-only text-xs text-zinc-400 font-mono pt-2 border-t border-line">~180-word window, 30-word overlap (150-word stride).</p>
+        </div>
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="font-mono text-xs text-emeraldA font-semibold">HNSW INDEX</div>
+          <p class="text-sm text-zinc-300">A smart navigation map across a million pages so search jumps straight to likely matches instead of reading every single page.</p>
+          <p class="tech-only text-xs text-zinc-400 font-mono pt-2 border-t border-line">m=16, ef_construction=64, ef_search=40/100/200, halfvec_cosine_ops.</p>
+        </div>
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="font-mono text-xs text-skyA font-semibold">GIN INDEX</div>
+          <p class="text-sm text-zinc-300">Like the back-of-the-book index: instantly jumps to documents containing an exact word, name, acronym, or policy code.</p>
+          <p class="tech-only text-xs text-zinc-400 font-mono pt-2 border-t border-line">PostgreSQL tsvector + GIN with plainto_tsquery() &amp; ts_rank().</p>
+        </div>
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="font-mono text-xs text-emeraldA font-semibold">PRE-FILTER VS. POST-FILTER</div>
+          <p class="text-sm text-zinc-300">Checking which room you're allowed into <em>before</em> searching the shelves, instead of searching the whole building and throwing away forbidden hits.</p>
+          <p class="tech-only text-xs text-zinc-400 font-mono pt-2 border-t border-line">high_0.5pct: 1.000 R@10 (pre) vs. 0.780 R@10 &amp; 2.0% empty (post_x10).</p>
+        </div>
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="font-mono text-xs text-amberA font-semibold">RECIPROCAL RANK FUSION (RRF)</div>
+          <p class="text-sm text-zinc-300">Two librarians independently hand you a top-50 list; RRF rewards documents that show up near the top of both lists.</p>
+          <p class="tech-only text-xs text-zinc-400 font-mono pt-2 border-t border-line">score(d) = sum(1 / (k + rank_i(d))) with k = 60.</p>
         </div>
       </div>
     </div>
@@ -776,6 +850,35 @@ max_parallel_maintenance_workers = 4</pre>
           <div class="font-mono text-[11px] text-skyA mb-1">NEXT STEP 04</div>
           <div class="text-sm font-bold text-white">Sub-16-bit Quantization</div>
           <p class="text-xs text-zinc-400 mt-1">Test binary or scalar quantization below halfvec and re-measure recall.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRODUCTION SECURITY & SCALING BLUEPRINT -->
+  <section id="ch09b" class="bg-bg border-b border-line py-20 px-5">
+    <div class="max-w-6xl mx-auto">
+      <div class="max-w-3xl mb-10">
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Beyond the Benchmark</p>
+        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">Taking this from a 1M benchmark to production.</h2>
+        <p class="mt-3 text-sm text-zinc-400 leading-relaxed">A realistic roadmap for securing and scaling multi-tenant hybrid retrieval to 10M–100M+ documents.</p>
+      </div>
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="glass-card rounded-2xl p-6 space-y-3 border-emeraldA/30">
+          <div class="font-mono text-xs text-emeraldA uppercase font-semibold">Security Hardening</div>
+          <ul class="space-y-2.5 text-sm text-zinc-300 leading-relaxed list-disc list-inside">
+            <li><strong class="text-white">Server-derived identity:</strong> Extract <code class="font-mono text-emeraldA">tenant_id</code> from verified JWT/session claims—never trust a client-supplied field.</li>
+            <li><strong class="text-white">Defense in depth with RLS:</strong> Pair application pre-filters with PostgreSQL Row-Level Security so accidental queries cannot leak across tenants.</li>
+            <li><strong class="text-white">Scope honesty:</strong> Pre-filtering enforces retrieval isolation, which is distinct from a full penetration test or compliance audit.</li>
+          </ul>
+        </div>
+        <div class="glass-card rounded-2xl p-6 space-y-3 border-skyA/30">
+          <div class="font-mono text-xs text-skyA uppercase font-semibold">Scaling Path (10M → 100M+)</div>
+          <ul class="space-y-2.5 text-sm text-zinc-300 leading-relaxed list-disc list-inside">
+            <li><strong class="text-white">Partitioning by tenant size:</strong> Keep small tenants grouped and isolate very large tenants into dedicated partitions or shards.</li>
+            <li><strong class="text-white">Iterative HNSW scans:</strong> Reduce tail latency spikes like <code class="font-mono text-amberA">medium_5pct</code> (58.12–108.52 ms p95) by continuing graph walks until K eligible rows are found.</li>
+            <li><strong class="text-white">Tiered storage &amp; reranking:</strong> Apply tighter quantization below 16-bit where memory is constrained, then rerank top-K with a cross-encoder.</li>
+          </ul>
         </div>
       </div>
     </div>
