@@ -9,3 +9,5 @@ data/
 *.parquet
 *.ckpt
 *.ckpt.json
+
+.vscode/
