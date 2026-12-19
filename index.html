@@ -85,7 +85,13 @@
   <!-- READING PROGRESS BAR -->
   <div id="read-progress"></div>
 
-  <!-- STICKY NAVIGATION -->
+  <style>
+  body.mode-simple .tech-only { display: none !important; }
+  body.mode-tech .simple-only { display: none !important; }
+  #pres-overlay { backdrop-filter: blur(18px); }
+  #pres-slide-content section { border: none !important; padding: 1.5rem 0 !important; background: transparent !important; }
+</style>
+<!-- STICKY NAVIGATION -->
   <header class="sticky top-0 z-50 bg-bg/85 backdrop-blur-xl border-b border-line">
     <div class="max-w-7xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
       <a href="#ch01" class="flex items-center gap-3 shrink-0">
@@ -115,6 +121,16 @@
            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surfaceHi border border-line text-amberA transition">
           <i class="fa-solid fa-cubes text-[11px]"></i>
           <span>MP-LSH Studio</span>
+        </a>
+        <button id="btn-mode-toggle" onclick="toggleExplainMode()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surfaceHi border border-line text-zinc-200 transition cursor-pointer" title="Switch between Simple and Engineering explanations">
+          <i class="fa-solid fa-sliders text-[11px] text-emeraldA"></i>
+          <span id="mode-label">Simple</span>
+        </button>
+        <button id="btn-present" onclick="openPresentation()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amberA text-bg hover:bg-amber-400 font-semibold transition cursor-pointer" title="Launch Full-Screen Presentation Mode (Arrow keys to navigate)">
+          <i class="fa-solid fa-play text-[10px]"></i>
+          <span class="hidden sm:inline">Present</span>
+        </button>
+        <a href="https://chirantan17.github.io/Multi-Probe-Locality-Sensitive-Hashing/" target="_blank" rel="noopener noreferrer" class="hidden">
         </a>
         <a href="https://www.linkedin.com/in/chirantan-ghosh-01625a242/" target="_blank" rel="noopener noreferrer"
            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surfaceHi border border-line text-zinc-200 transition">
@@ -515,6 +531,33 @@ max_parallel_maintenance_workers = 4</pre>
           <p class="text-sm text-zinc-400"><code class="font-mono text-zinc-200">CREATE INDEX</code> finished cleanly in RAM in <strong class="text-emeraldA font-mono">144.69 s</strong>, followed by <code class="font-mono text-zinc-200">VACUUM ANALYZE</code> in <strong class="text-white font-mono">1.62 s</strong>.</p>
         </div>
       </div>
+      <!-- FAILURE MINI-STORIES (EXPECTATION -> REALITY -> ROOT CAUSE -> FIX -> RESULT) -->
+      <div class="pt-6 border-t border-line space-y-5">
+        <div>
+          <span class="font-mono text-xs uppercase tracking-[0.2em] text-roseA">Engineering War Stories</span>
+          <h3 class="text-xl font-bold text-white mt-1">What Actually Broke at Scale (And How We Diagnosed It)</h3>
+        </div>
+        <div class="grid md:grid-cols-3 gap-5">
+          <div class="glass-card rounded-2xl p-5 space-y-2.5 border-line">
+            <div class="font-mono text-[11px] text-amberA uppercase">Story 01 • Ingestion</div>
+            <h4 class="font-bold text-white text-sm">The \1130 UTF-8 COPY Crash</h4>
+            <p class="text-xs text-zinc-400 leading-relaxed"><strong class="text-zinc-200">Simple:</strong> Real Wikipedia text had unusual characters that broke the fast bulk importer.</p>
+            <p class="tech-only text-xs text-zinc-400 leading-relaxed"><strong class="text-zinc-200">Engineering:</strong> Text-format COPY emitted octal escape sequences (\1130) failing UTF-8 decoding. Switched to psycopg v3 <code class="font-mono text-emeraldA">copy.write_row()</code> (typed rows, no escaping). <strong class="text-emeraldA">Result:</strong> 1M rows loaded in 394.69 s (2,534 rows/s).</p>
+          </div>
+          <div class="glass-card rounded-2xl p-5 space-y-2.5 border-line">
+            <div class="font-mono text-[11px] text-roseA uppercase">Story 02 • Indexing</div>
+            <h4 class="font-bold text-white text-sm">HNSW Disk Spill at 542,960 Tuples</h4>
+            <p class="text-xs text-zinc-400 leading-relaxed"><strong class="text-zinc-200">Simple:</strong> The search map ran out of workspace memory halfway through building and slowed to a crawl.</p>
+            <p class="tech-only text-xs text-zinc-400 leading-relaxed"><strong class="text-zinc-200">Engineering:</strong> With <code class="font-mono">1gb /dev/shm</code>, <code class="font-mono">768MB work_mem</code>, and 0 parallel workers, HNSW spilled to random disk I/O after 542,960 rows. Bumped to <code class="font-mono text-emeraldA">4gb shm</code>, <code class="font-mono text-emeraldA">3GB work_mem</code>, 4 workers. <strong class="text-emeraldA">Result:</strong> 144.69 s in RAM (+ 1.62 s VACUUM ANALYZE).</p>
+          </div>
+          <div class="glass-card rounded-2xl p-5 space-y-2.5 border-line">
+            <div class="font-mono text-[11px] text-skyA uppercase">Story 03 • Latency</div>
+            <h4 class="font-bold text-white text-sm">The medium_5pct Tail Spike</h4>
+            <p class="text-xs text-zinc-400 leading-relaxed"><strong class="text-zinc-200">Simple:</strong> Most searches were instant, but a few took much longer when 1 in 20 pages matched permissions.</p>
+            <p class="tech-only text-xs text-zinc-400 leading-relaxed"><strong class="text-zinc-200">Engineering:</strong> Filtered HNSW graph walks kept skipping ineligible nodes at 5% selectivity (<code class="font-mono text-roseA">p95 = 108.52 ms</code> at ef=40). Raising <code class="font-mono text-amberA">ef_search</code> to 200 tightened p95 to <code class="font-mono text-emeraldA">58.12 ms</code> while lifting R@10 to 0.964.</p>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -671,6 +714,19 @@ max_parallel_maintenance_workers = 4</pre>
           <table id="raw-table" class="w-full border-collapse text-sm"></table>
         </div>
       </div>
+      <!-- METHODOLOGY & VERIFICATION PANEL -->
+      <div class="glass-card rounded-2xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-bold text-white">Benchmark Methodology &amp; Scope</h3>
+          <span class="font-mono text-[11px] text-amberA bg-amberA/10 border border-amberA/25 px-2.5 py-0.5 rounded-full">Reproducibility Notes</span>
+        </div>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs text-zinc-400">
+          <div><div class="font-mono text-zinc-200 font-semibold mb-1">Workload &amp; Queries</div>50 evaluation queries × 3 selectivity buckets (high_0.5pct, medium_5pct, broad_tenant) across 50 tenants.</div>
+          <div><div class="font-mono text-zinc-200 font-semibold mb-1">Hardware &amp; DB</div>Lenovo Legion 5 Pro (RTX 3070 8 GB, CUDA 12.6 FP16), Docker PostgreSQL 16.16 (shm_size: 4gb, port 5433).</div>
+          <div><div class="font-mono text-zinc-200 font-semibold mb-1">Storage Distinction</div>halfvec(384) halves raw vector payload (1,536 B → 768 B); HNSW index is 1,116 MB inside a 4,764 MB total table.</div>
+          <div><div class="font-mono text-zinc-200 font-semibold mb-1">To Verify in Repo</div>Warm vs. cold cache state, concurrency level, and exact SQL vs. end-to-end API timing boundary are documented in <a href="https://github.com/Chirantan17/Hybrid-Vector-Metadata-Retrieval/blob/main/docs/benchmark_report.md" target="_blank" class="text-amberA underline">docs/benchmark_report.md</a>.</div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -823,9 +879,9 @@ max_parallel_maintenance_workers = 4</pre>
       { id: 'cp', x: 660, y: 65, w: 185, h: 62, t: 'psycopg v3 COPY', s: 'write_row() • 2,534 r/s', p: 'Streams typed rows directly to PostgreSQL, avoiding the \\1130 UTF-8 octal escape bug.', c: 'with cur.copy("COPY document_chunks_1m (...) FROM STDIN") as cp:\n    for row in batch:\n        cp.write_row(row)', m: '394.69 s for 1M rows (2,534 rows/s)' },
       { id: 'pg', x: 880, y: 65, w: 185, h: 62, t: 'PostgreSQL 16.16', s: 'document_chunks_1m', p: 'Single transactional store holding text, metadata, vectors, HNSW, GIN, and B-trees.', c: 'CREATE INDEX ON document_chunks_1m\n  USING hnsw (embedding halfvec_cosine_ops)\n  WITH (m = 16, ef_construction = 64);', m: '144.69 s build • 1,116 MB index • 4,764 MB total' },
 
-      { id: 'cl', x: 20, y: 270, w: 165, h: 62, t: 'Client Query', s: 'POST /v1/search/hybrid', p: 'Submits a natural-language question scoped to an authenticated tenant.', c: 'POST /v1/search/hybrid\n{"q": "...", "tenant_id": 17}', m: 'End-to-end latency dominated by serving branches' },
+      { id: 'cl', x: 20, y: 270, w: 165, h: 62, t: 'Client Query', s: 'POST /v1/search/hybrid', p: 'Submits a natural-language question. The tenant_id is NEVER trusted from the client body; it is extracted from the verified server-side JWT/session (pair with PostgreSQL RLS in production).', c: 'POST /v1/search/hybrid\nAuthorization: Bearer <JWT>\n{"q": "..."}  // tenant_id derived server-side', m: 'End-to-end latency dominated by serving branches' },
       { id: 'api', x: 215, y: 270, w: 175, h: 62, t: 'FastAPI + asyncpg', s: 'connection pool', p: 'Embeds the query and dispatches SQL on pooled async connections.', c: 'async with pool.acquire() as con:\n    rows = await con.fetch(HYBRID_SQL, qvec, tid, qtext)', m: 'Pooled connection reuse' },
-      { id: 'pre', x: 420, y: 270, w: 180, h: 62, t: 'tenant_id Pre-Filter', s: 'mandatory B-tree', gate: true, p: 'Runs BEFORE ranking so only rows this tenant is permitted to see are searched.', c: 'WHERE tenant_id = $2', m: 'high_0.5pct ef100: 1.52 ms p50 · 1.000 R@10 · 0.0% zero' },
+      { id: 'pre', x: 420, y: 270, w: 180, h: 62, t: 'tenant_id Pre-Filter', s: 'mandatory B-tree', gate: true, p: 'Runs BEFORE ranking using the server-verified tenant_id so only permitted rows enter the search scope. Note: pre-filtering provides retrieval isolation; full security also uses DB-level RLS and authorization audits.', c: 'WHERE tenant_id = $2', m: 'high_0.5pct ef100: 1.52 ms p50 · 1.000 R@10 · 0.0% zero' },
       { id: 'den', x: 640, y: 218, w: 185, h: 58, t: 'Dense · HNSW', s: 'halfvec_cosine_ops', p: 'Finds semantically similar chunks in 16-bit vector space.', c: 'ORDER BY embedding <=> $1::halfvec\nLIMIT 50', m: 'broad_tenant ef100: 5.08 ms p50 · 0.950 R@10' },
       { id: 'spa', x: 640, y: 324, w: 185, h: 58, t: 'Sparse · GIN', s: 'tsvector keyword', p: 'Finds exact lexical matches, preserving policy codes, acronyms, and names.', c: 'WHERE tsv @@ plainto_tsquery($3)\nORDER BY ts_rank(tsv, plainto_tsquery($3)) DESC LIMIT 50', m: '2.22–2.35 ms p50 • 0.110 R@10 alone' },
       { id: 'rrf', x: 860, y: 270, w: 165, h: 62, t: 'RRF Fusion', s: 'k = 60', p: 'Merges dense and sparse ranks with 1/(60 + rank) without brittle score calibration.', c: 'score(d) = sum(1.0 / (60 + rank_i(d)))', m: '3.72 / 8.29 / 37.01 ms p50 (high / med / broad)' },
