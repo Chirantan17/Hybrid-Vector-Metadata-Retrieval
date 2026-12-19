@@ -213,15 +213,15 @@
   <section id="ch02" class="bg-band border-b border-line py-24 px-5">
     <div class="max-w-6xl mx-auto grid lg:grid-cols-12 gap-12 items-start">
       <div class="lg:col-span-5">
-        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 02 — Problem Statement</p>
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 02 — The Real Problem</p>
         <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
-          Three ways multi-tenant search quietly goes wrong.
+          Why ordinary search bars quietly fail when a company grows.
         </h2>
         <blockquote class="mt-7 border-l-2 border-amberA pl-5 text-lg text-zinc-200 leading-relaxed font-medium">
-          “Filtering after the search is the quiet killer: the database finds the best matches across everyone, then discards the ones you are not allowed to see.”
+          “The worst search bug is not a crash. It is a page that looks completely fine, says everything worked, and quietly leaves out the exact answer you needed.”
         </blockquote>
         <p class="mt-5 text-sm text-zinc-400 leading-relaxed">
-          None of these failures crash your API with a 500 error. The search box still returns HTTP 200—just with worse, stale, or completely empty results when permissions get tight.
+          When someone types a question into a workplace or university search bar, they expect two simple things: find the right document even if they didn’t use the exact textbook wording, and only show files they are actually allowed to read. Most off-the-shelf setups fail at one of those two jobs—and they do it silently.
         </p>
       </div>
 
@@ -230,12 +230,12 @@
           <div class="flex items-center justify-between mb-2">
             <h3 class="text-base font-bold text-white flex items-center gap-2.5">
               <span class="w-6 h-6 rounded-md bg-roseA/15 text-roseA flex items-center justify-center font-mono text-xs">1</span>
-              Keyword search misses meaning
+              Matching exact words misses the actual meaning
             </h3>
             <span class="font-mono text-xs text-roseA bg-roseA/10 border border-roseA/25 px-2.5 py-0.5 rounded-full">0.110 R@10</span>
           </div>
           <p class="text-sm text-zinc-400 leading-relaxed">
-            Imagine a researcher searching for <em>“heart attack treatment”</em> when the most relevant paper is titled <em>“management of myocardial infarction.”</em> Lexical search sees zero shared tokens. In our 1M benchmark, the keyword-only branch (<code class="font-mono text-zinc-200">sparse_gin</code>) recovered only <strong class="text-roseA font-mono">0.110</strong> of the true nearest neighbors and returned empty results on <strong class="text-roseA font-mono">4.0%</strong> of queries.
+            Suppose a student types <em>“heart attack treatment”</em> into a medical library, while the best chapter in the system is titled <em>“management of myocardial infarction.”</em> A basic word-matching search sees zero shared words, so it assumes the document is unrelated. In our test of 1,000,000 real Wikipedia passages, relying only on exact keywords (<code class="font-mono text-zinc-200">sparse_gin</code>) found only about 1 in 10 of the best matches (<strong class="text-roseA font-mono">0.110</strong> Recall@10) and came back completely blank on <strong class="text-roseA font-mono">4.0%</strong> of searches.
           </p>
         </div>
 
@@ -243,12 +243,12 @@
           <div class="flex items-center justify-between mb-2">
             <h3 class="text-base font-bold text-white flex items-center gap-2.5">
               <span class="w-6 h-6 rounded-md bg-amberA/15 text-amberA flex items-center justify-center font-mono text-xs">2</span>
-              Dual-database setups drift apart
+              Running two separate databases creates constant sync headaches
             </h3>
             <span class="font-mono text-xs text-amberA bg-amberA/10 border border-amberA/25 px-2.5 py-0.5 rounded-full">Dual-Write Risk</span>
           </div>
           <p class="text-sm text-zinc-400 leading-relaxed">
-            BOLTing a separate managed vector database onto PostgreSQL forces every document write to succeed in two places. When one fails, search silently serves stale or deleted content. You pay for a second infrastructure tier, operate a second backup pipeline, and have to keep tenant permissions synchronized across both.
+            To add “smart” meaning-based search, many teams buy a second, specialized database and keep it beside their main one. Now every single time a file is uploaded, edited, or deleted, your app has to update two completely different systems. If one update succeeds and the other hiccups, your search bar starts showing outdated files—or even deleted ones. You also end up paying two cloud bills, maintaining two backup plans, and copying your user permissions into two places.
           </p>
         </div>
 
@@ -256,16 +256,15 @@
           <div class="flex items-center justify-between mb-2">
             <h3 class="text-base font-bold text-white flex items-center gap-2.5">
               <span class="w-6 h-6 rounded-md bg-roseA/15 text-roseA flex items-center justify-center font-mono text-xs">3</span>
-              Post-filtering collapses under strict permissions
+              Checking permissions <em>after</em> searching throws away good answers
             </h3>
             <span class="font-mono text-xs text-roseA bg-roseA/10 border border-roseA/25 px-2.5 py-0.5 rounded-full">0.780 R@10 • 2.0% Empty</span>
           </div>
           <p class="text-sm text-zinc-400 leading-relaxed">
-            When an engine fetches global top-K vectors first and applies <code class="font-mono text-zinc-200">WHERE tenant_id = ?</code> afterward, strict tenants lose most of their true matches. On our tightest bucket (<code class="font-mono text-zinc-200">high_0.5pct</code>), <code class="font-mono text-zinc-200">dense_post_x10</code> fell to <strong class="text-roseA font-mono">0.780 R@10</strong>, spiked to <strong class="text-roseA font-mono">12.32 ms</strong> p50, and returned zero rows for <strong class="text-roseA font-mono">2.0%</strong> of queries.
+            Think of asking a librarian for the 10 best books in the entire building, and only <em>after</em> they walk back do you ask which ones belong to your department. If your department only owns a tiny slice of the building, most of those 10 books have to be put back—leaving you with very few useful answers, or none at all. In our tightest test bucket (<code class="font-mono text-zinc-200">high_0.5pct</code>), searching first and filtering later (<code class="font-mono text-zinc-200">dense_post_x10</code>) dropped from 10/10 accuracy down to <strong class="text-roseA font-mono">0.780</strong>, slowed down to <strong class="text-roseA font-mono">12.32 ms</strong>, and returned zero results on <strong class="text-roseA font-mono">2.0%</strong> of searches.
           </p>
         </div>
-      </div>
-    </div>
+      </div></div>
   </section>
 
   <!-- REAL-WORLD SCENARIOS: WHAT THIS ACTUALLY SOLVES -->
@@ -303,10 +302,10 @@
   <section id="ch03" class="bg-bg border-b border-line py-24 px-5">
     <div class="max-w-6xl mx-auto">
       <div class="max-w-3xl mb-12">
-        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 03 — Project Objectives</p>
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Four concrete goals we set out to prove.</h2>
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 03 — What We Set Out to Prove</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Four clear promises before we ran a single test.</h2>
         <p class="mt-3 text-zinc-400 leading-relaxed">
-          A benchmark is only credible when you define the pass criteria before running the numbers. We committed to four engineering objectives and scored the final system against them in Chapter 10.
+          It is easy to make a project look fast after the fact by picking friendly numbers. To keep this experiment honest, we wrote down four simple, everyday goals ahead of time—covering privacy, speed, memory cost, and real-world realism—and graded our final system against them at the end.
         </p>
       </div>
 
@@ -314,40 +313,39 @@
         <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
           <div>
             <span class="font-mono text-xs text-emeraldA font-semibold">GOAL 01</span>
-            <h3 class="text-lg font-bold text-white mt-2">Zero Cross-Tenant Leaks</h3>
-            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Enforce tenant isolation by construction—a mandatory <code class="font-mono text-zinc-200">tenant_id</code> pre-filter on every query path, never an optional filter bolted on after ranking.</p>
+            <h3 class="text-lg font-bold text-white mt-2">Keep every department strictly separate</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Every search should lock itself to the user’s own department <em>before</em> looking at any documents. That way, private files from other teams never even enter the shortlist.</p>
           </div>
-          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-emeraldA">Target: Mandatory B-tree gate</div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-emeraldA">Target: Mandatory pre-filter gate</div>
         </div>
 
         <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
           <div>
             <span class="font-mono text-xs text-amberA font-semibold">GOAL 02</span>
-            <h3 class="text-lg font-bold text-white mt-2">Sub-10 ms at 1M Scale</h3>
-            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Keep median dense and hybrid search latency responsive enough for interactive search boxes and real-time RAG pipelines across one million rows.</p>
+            <h3 class="text-lg font-bold text-white mt-2">Feel instant to a human being</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Even across 1,000,000 passages, a normal search should come back in under 10 milliseconds—fast enough that a user never feels like they are waiting on the computer.</p>
           </div>
-          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-amberA">Target: &lt; 10 ms p50 latency</div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-amberA">Target: &lt; 10 ms median latency</div>
         </div>
 
         <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
           <div>
             <span class="font-mono text-xs text-skyA font-semibold">GOAL 03</span>
-            <h3 class="text-lg font-bold text-white mt-2">~50% Vector RAM Saved</h3>
-            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Store normalized embeddings as 16-bit <code class="font-mono text-zinc-200">halfvec(384)</code> instead of 32-bit <code class="font-mono text-zinc-200">vector(384)</code> so the HNSW graph stays resident in RAM.</p>
+            <h3 class="text-lg font-bold text-white mt-2">Cut vector storage roughly in half</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Memory is usually the most expensive part of a server. Storing each meaning-number at half precision (<code class="font-mono text-zinc-200">halfvec(384)</code>) lets far more of the search map stay in fast RAM.</p>
           </div>
-          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-skyA">Target: 768 B vs. 1,536 B / vec</div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-skyA">Target: 768 B vs. 1,536 B / vector</div>
         </div>
 
         <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
           <div>
             <span class="font-mono text-xs text-zinc-300 font-semibold">GOAL 04</span>
-            <h3 class="text-lg font-bold text-white mt-2">Reproducible, Real Data</h3>
-            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Use real Wikipedia prose and a real neural encoder—not random Gaussian toy vectors—with reproducible Docker setup, raw CSV/JSON artifacts, and passing CI.</p>
+            <h3 class="text-lg font-bold text-white mt-2">Test on messy, real-world text</h3>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Fake random numbers always behave nicely. We used real Wikipedia articles and a real language model so we would run into the same messy surprises companies face.</p>
           </div>
-          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-zinc-300">Target: Public MIT + pytest 6/6</div>
+          <div class="mt-5 pt-4 border-t border-line font-mono text-[11px] text-zinc-300">Target: Public MIT repo + tests</div>
         </div>
-      </div>
-    </div>
+      </div></div>
   </section>
 
   <!-- CORE CONCEPTS DECODED (SIMPLE + ENGINEERING) -->
@@ -397,10 +395,13 @@
   <section id="ch04" class="bg-band border-b border-line py-24 px-5">
     <div class="max-w-6xl mx-auto">
       <div class="max-w-3xl mb-10">
-        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 04 — The Proposed Solution</p>
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Two planes, one transactional database.</h2>
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 04 — How the System Fits Together</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">One building, two simple workflows.</h2>
         <p class="mt-3 text-zinc-400 leading-relaxed">
-          The system splits cleanly into an <strong class="text-white">Offline Data Plane</strong> (turning raw Wikipedia text into indexed rows) and an <strong class="text-white">Online Serving Plane</strong> (serving tenant-isolated hybrid queries). The decisive choice sits right in the middle of the serving path: the <code class="font-mono text-emeraldA">tenant_id</code> pre-filter executes first, feeding parallel dense and sparse searches merged with Reciprocal Rank Fusion (<code class="font-mono text-amberA">k=60</code>). <strong class="text-amberA">Click any node below</strong> to inspect its exact role, code sketch, and measured numbers.
+          You can think of the whole design like a well-run library. The top half (<strong class="text-white">Offline Data Plane</strong>) happens in the back room before anyone asks a question: we take raw Wikipedia articles, slice them into short readable cards, convert each card’s meaning into numbers on our GPU, and file them neatly inside PostgreSQL.
+        </p>
+        <p class="mt-3 text-zinc-400 leading-relaxed">
+          The bottom half (<strong class="text-white">Online Serving Plane</strong>) happens in a few milliseconds whenever a user hits Enter: we verify which department they belong to, lock the search to that department first, look for answers both by <em>meaning</em> and by <em>exact words</em> at the same time, and blend the two lists into one clean top-10 answer. <strong class="text-amberA">Click any box in the diagram below</strong> to inspect what it does and how fast it ran.
         </p>
       </div>
 
@@ -639,9 +640,11 @@ max_parallel_maintenance_workers = 4</pre>
   <section id="ch07" class="bg-bg border-b border-line py-24 px-5">
     <div class="max-w-6xl mx-auto">
       <div class="max-w-3xl mb-10">
-        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 07 — Why This Isn’t Just SQL</p>
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Every design decision changes a measured result.</h2>
-        <p class="mt-3 text-zinc-400 leading-relaxed">Contrasting a naive SQL implementation against the systems architecture benchmarked in this repository.</p>
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 07 — Why This Isn’t Just Basic SQL</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Every small design choice changes a real, measured number.</h2>
+        <p class="mt-3 text-zinc-400 leading-relaxed">
+          At first glance, someone might ask: <em>“Aren’t you just running a database query?”</em> The short answer is no. Getting a million real passages to answer accurately in a few milliseconds—while strictly honoring department boundaries—depends on six deliberate engineering decisions. Change any one of them back to the default, and either memory doubles, accuracy drops, or the loader crashes halfway through.
+        </p>
       </div>
 
       <div class="glass-card rounded-2xl overflow-hidden">
@@ -808,29 +811,30 @@ max_parallel_maintenance_workers = 4</pre>
   <section id="ch09" class="bg-bg border-b border-line py-24 px-5">
     <div class="max-w-6xl mx-auto">
       <div class="max-w-3xl mb-12">
-        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 09 — Limitations &amp; What Comes Next</p>
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Honest tradeoffs we measured rather than hid.</h2>
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 09 — Honest Tradeoffs &amp; What Comes Next</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">What didn’t go smoothly—and where this setup hits its limits.</h2>
+        <p class="mt-3 text-zinc-400 leading-relaxed">
+          No single architecture wins at everything. Sharing the places where this system slowed down makes the good numbers much more trustworthy—and shows exactly what we would improve next in a real company deployment.
+        </p>
       </div>
 
       <div class="grid md:grid-cols-3 gap-5 mb-10">
         <div class="glass-card rounded-2xl p-6">
           <span class="font-mono text-xs text-amberA">TRADEOFF 01</span>
-          <h3 class="text-base font-bold text-white mt-2">medium_5pct Tail Latency</h3>
-          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Median stays fast (3.96–9.08 ms), but p95 stretches to <strong class="text-white font-mono">58.12–108.52 ms</strong> when ~5% of rows qualify—HNSW graph traversal keeps encountering ineligible nodes it must skip.</p>
+          <h3 class="text-base font-bold text-white mt-2">The “middle size” filter is the trickiest</h3>
+          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">When only 0.5% or almost all documents are allowed, search is consistently fast. Right around 5% (<code class="font-mono">medium_5pct</code>), typical searches stay quick (3.96–9.08 ms), but the slowest 5% stretch to <strong class="text-white font-mono">58.12–108.52 ms</strong> because the map walk keeps bumping into pages it has to skip.</p>
         </div>
         <div class="glass-card rounded-2xl p-6">
           <span class="font-mono text-xs text-amberA">TRADEOFF 02</span>
-          <h3 class="text-base font-bold text-white mt-2">hybrid_rrf on Broad Tenants</h3>
-          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Fusing two large candidate lists costs <strong class="text-white font-mono">37.01 ms p50</strong> (63.61 ms p95) on <code class="font-mono">broad_tenant</code>, versus 3.72 ms on the tight filter, while keeping Recall@10 at 0.952.</p>
+          <h3 class="text-base font-bold text-white mt-2">Blending two huge lists takes extra time</h3>
+          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Combining meaning and keyword results (<code class="font-mono">hybrid_rrf</code>) is super fast on tight filters (3.72 ms), but on a broad department it costs <strong class="text-white font-mono">37.01 ms p50</strong> (63.61 ms p95) because both search branches hand back much larger candidate lists to sort and merge.</p>
         </div>
         <div class="glass-card rounded-2xl p-6">
           <span class="font-mono text-xs text-amberA">TRADEOFF 03</span>
-          <h3 class="text-base font-bold text-white mt-2">Single-Node RAM Ceiling</h3>
-          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Everything runs on one PostgreSQL instance, so maximum corpus size is bounded by vertical RAM. Multi-node sharding was outside this benchmark’s scope.</p>
+          <h3 class="text-base font-bold text-white mt-2">One computer has a memory ceiling</h3>
+          <p class="text-sm text-zinc-400 mt-2 leading-relaxed">Everything in this experiment lives on one PostgreSQL machine. That keeps things wonderfully simple at 1,000,000 passages, but once a company grows past what fits comfortably in one server’s RAM, you eventually need to split big departments across multiple machines.</p>
         </div>
-      </div>
-
-      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-2xl overflow-hidden">
+      </div><div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-2xl overflow-hidden">
         <div class="bg-surface p-5">
           <div class="font-mono text-[11px] text-skyA mb-1">NEXT STEP 01</div>
           <div class="text-sm font-bold text-white">Tenant Partitioning</div>
@@ -888,10 +892,13 @@ max_parallel_maintenance_workers = 4</pre>
   <section id="ch10" class="bg-band py-24 px-5">
     <div class="max-w-6xl mx-auto space-y-12">
       <div class="max-w-3xl">
-        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 10 — Closing Verdict &amp; Dossier</p>
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">Yes—for this workload, one PostgreSQL database works.</h2>
+        <p class="font-mono text-xs uppercase tracking-[0.2em] text-amberA mb-2">Chapter 10 — The Final Verdict</p>
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">For this workload, yes—one well-tuned PostgreSQL database is enough.</h2>
         <p class="mt-4 text-zinc-300 leading-relaxed">
-          Pre-filtering solved the multi-tenant recall collapse, <code class="font-mono text-emeraldA">halfvec(384)</code> cut vector storage in half, and parallel in-RAM index tuning turned a stalled build into a <strong>144.69 s</strong> run. Here is how the final system scores against the four goals we set in Chapter 03:
+          You do not automatically need to buy, operate, and synchronize a second vector database the moment you want “smart” meaning-based search. By checking department permissions <em>before</em> searching, storing embeddings at half precision (<code class="font-mono text-emeraldA">halfvec(384)</code>), and giving PostgreSQL enough memory and parallel workers to build its index in RAM, a single database handled 1,000,000 real Wikipedia passages cleanly—with measurable, honest tradeoffs on broad hybrid merges and 5% tail latency.
+        </p>
+        <p class="mt-3 text-zinc-400 text-sm leading-relaxed">
+          The bigger takeaway is that picking a trendy index is only a fraction of building reliable search. Data representation, permission order, memory tuning, and honest benchmarking all shape what the user actually experiences.
         </p>
       </div>
 
