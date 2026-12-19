@@ -1,10 +1,10 @@
-﻿# Hybrid Vector & Metadata Retrieval Engine
+# Hybrid Vector & Metadata Retrieval Engine
 
 ## Executive Summary (Why This Exists)
 
 This repository is an **independent, clean-room R&D benchmark reproduction** built on public data (wikimedia/wikipedia + all-MiniLM-L6-v2) evaluating whether **PostgreSQL 16 + `pgvector`** can replace a separate managed vector database for **multi-tenant institutional document portals**.
 
-Instead of introducing a second datastore with dual-write drift, extra cloud spend, and cross-service consistency bugs, this prototype keeps dense embeddings, sparse lexical indexes (`tsvector` + GIN), and relational tenant metadata inside a single transactional PostgreSQL instance. The goal is to proveâ€”using real Wikipedia corpora and real `all-MiniLM-L6-v2` embeddings across `10k`, `100k`, and `1M` scalesâ€”three engineering claims:
+Instead of introducing a second datastore with dual-write drift, extra cloud spend, and cross-service consistency bugs, this prototype keeps dense embeddings, sparse lexical indexes (`tsvector` + GIN), and relational tenant metadata inside a single transactional PostgreSQL instance. The goal is to prove—using real Wikipedia corpora and real `all-MiniLM-L6-v2` embeddings across `10k`, `100k`, and `1M` scales—three engineering claims:
 1. **Zero cross-tenant leaks:** Strict `tenant_id` pre-filtering guarantees tenant isolation at query time.
 2. **Cost & RAM efficiency:** Switching to `halfvec(384)` (16-bit float) cuts vector and HNSW graph memory roughly in half at 1M scale.
 3. **Single-DB operational simplicity:** Sub-10ms dense/hybrid retrieval with transactional consistency and standard PostgreSQL tooling.
@@ -19,7 +19,7 @@ Instead of introducing a second datastore with dual-write drift, extra cloud spe
 | **mid** | `document_chunks` (`vector(384)`) | 100,000 | ~642â€“663 chunks/sec (RTX 3070 FP16) | 156.28s (~640 rows/sec) | HNSW vs. IVFFlat (`lists=316`) | HNSW: `2.35ms` p50 / **0.962 R@10** (`ef_search=40`) vs. IVFFlat: `3.40ms` p50 / **0.872 R@10** |
 | **full** | `document_chunks_1m` (`halfvec(384)`) | 1,000,000 | ~1,501 chunks/sec (RTX 3070 FP16, 667.1s) | 394.69s (~2,534 rows/sec) | HNSW (`halfvec_cosine_ops`, `m=16, ef_c=64`) | Build: **2m 24.7s** (1,116 MB index) | 6.08ms p50, **0.976 R@10** (ef_search=200) |
 
-*Hardware:* Lenovo Legion 5 Pro â€” RTX 3070 Laptop GPU (8GB VRAM, CUDA 12.6 + FP16), PostgreSQL 16.16 + `pgvector` in Docker (`shm_size: '4gb'`, host port `5433`).
+*Hardware:* Lenovo Legion 5 Pro — RTX 3070 Laptop GPU (8GB VRAM, CUDA 12.6 + FP16), PostgreSQL 16.16 + `pgvector` in Docker (`shm_size: '4gb'`, host port `5433`).
 
 See `docs/architecture.md` for design tradeoffs and HLD diagram, and `docs/benchmark_report.md` for full percentile tables.
 
